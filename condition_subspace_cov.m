@@ -723,7 +723,8 @@ for s = all_target_subjs
     close(fig_verify);
     fprintf('  -> Saved 600 ppi PNG: %s\n', fig_png_path);
 end
-save(fullfile(screening_fig_dir, 'all_subjects_screening_stats.mat'), 'screening_stats', 'Outlier_Summary_Table', 'subj_excluded_2_3');
+save(fullfile(screening_fig_dir, 'all_subjects_screening_stats.mat'), ...
+    'screening_stats', 'Outlier_Summary_Table', 'subj_excluded_2_3', '-v7.3');
 
 %% =========================================================================
 %% MASTER LOOP: 5-DIMENSIONAL CONCATENATED UNIVERSAL BASIS & UNBIASED PROJECTION
@@ -767,6 +768,69 @@ else
 end
 
 n_sub_half = 10; % 10 clean trials for Half A (basis) and 10 for Half B (projection)
+
+%% =========================================================================
+%% SECTION 3C: INTRINSIC DIMENSIONALITY (MARCHENKO-PASTUR & VELICER'S MAP)
+%% =========================================================================
+fprintf('\n======================================================\n');
+fprintf(' RUNNING INTRINSIC DIMENSIONALITY TESTS (MP & VELICER MAP)\n');
+fprintf('======================================================\n');
+
+n_ret_dim = length(valid_retained_subjs);
+mp_per_subj  = nan(n_ret_dim, 1);
+map_per_subj = nan(n_ret_dim, 1);
+
+for s_i = 1:n_ret_dim
+    s = valid_retained_subjs(s_i);
+    
+    % Concatenate baseline-corrected clean ERPs across all 5 conditions (Broadband Raw)
+    X_concat_dim = [];
+    for c_p = 1:length(cfg.all_conds)
+        c_pname = cfg.all_conds{c_p};
+        if ~isfield(data_all_conds.Raw, c_pname), continue; end
+        raw_c  = data_all_conds.Raw.(c_pname){s};
+        erp_c  = mean(raw_c, 3, 'omitnan');
+        b_c    = mean(erp_c(:, iBase), 2, 'omitnan');
+        X_c_bc = erp_c(:, iWin) - b_c;
+        X_concat_dim = [X_concat_dim, X_c_bc]; %#ok<AGROW>
+    end
+    
+    % 1. Marchenko-Pastur (MP) Threshold on [Channels x Time]
+    [N_dim, T_dim] = size(X_concat_dim);
+    C_dim    = covCentered(X_concat_dim, zeros(N_dim, 1));
+    eig_vals = real(eig(C_dim));
+    Q_ratio  = T_dim / N_dim;
+    sigma2   = mean(eig_vals);
+    lam_max  = sigma2 * (1 + sqrt(1 / Q_ratio))^2;
+    mp_per_subj(s_i) = sum(eig_vals > lam_max);
+    
+    % 2. Velicer's Minimum Average Partial (MAP) Test on [Time x Channels]
+    [map_per_subj(s_i), ~] = local_velicer_map(X_concat_dim');
+    
+    fprintf('  Subj %02d | MP = %2d PCs | Velicer MAP = %2d factors\n', ...
+        s, mp_per_subj(s_i), map_per_subj(s_i));
+end
+
+% Cohort-level summary (median across retained subjects)
+mp_cohort  = round(median(mp_per_subj, 'omitnan'));
+map_cohort = round(median(map_per_subj, 'omitnan'));
+
+% Set initial truncation candidate to min(MP, MAP), floored at 2 for gap/permutation safety
+cfg.m = max(2, min(mp_cohort, map_cohort));
+
+fprintf('------------------------------------------------------\n');
+fprintf(' Cohort Median MP = %d (Mean = %.2f +/- %.2f SD)\n', ...
+    mp_cohort, mean(mp_per_subj, 'omitnan'), std(mp_per_subj, 0, 'omitnan'));
+fprintf(' Cohort Median MAP = %d (Mean = %.2f +/- %.2f SD)\n', ...
+    map_cohort, mean(map_per_subj, 'omitnan'), std(map_per_subj, 0, 'omitnan'));
+fprintf(' >>> Setting initial truncation candidate cfg.m = min(MP, MAP) = %d\n', cfg.m);
+fprintf('======================================================\n\n');
+
+% Save per-subject MP and MAP results to CSV
+T_dim_summary = table(valid_retained_subjs(:), mp_per_subj, map_per_subj, ...
+    min(mp_per_subj, map_per_subj), ...
+    'VariableNames', {'Subject', 'Marchenko_Pastur_PCs', 'Velicer_MAP_Factors', 'Min_MP_MAP'});
+writetable(T_dim_summary, fullfile(output_path, 'Intrinsic_Dimensionality_MP_MAP.csv'));
 
 for band_idx = 1:length(bands_to_process)
     band_name = bands_to_process{band_idx};
@@ -2107,6 +2171,62 @@ function draw_sig_bars(ax_h, t_vec, sig_mask, y_level, bar_col, lw)
     end
 end
 
+function [num_factors, map_values] = local_velicer_map(data)
+    % LOCAL_VELICER_MAP Determines the number of factors to retain using Velicer's (1976) MAP test.
+    %   data: [n_observations x p_channels] matrix
+    
+    data = double(data);
+    data = data(all(isfinite(data), 2), :); % Drop any rows with NaN/Inf
+    
+    R = corrcoef(data);
+    R = (R + R') / 2; % Enforce exact symmetry
+    p = size(R, 1);
+    
+    [V, D] = eig(R);
+    [evals, idx] = sort(real(diag(D)), 'descend');
+    V = real(V(:, idx));
+    evals = max(evals, 0);
+    
+    % Principal component loading matrix A = V * sqrt(D)
+    A = V * diag(sqrt(evals));
+    
+    map_values = nan(p, 1);
+    
+    % Step 0: Average squared off-diagonal correlation (0 factors partialled out)
+    R0 = R - diag(diag(R));
+    map_values(1) = sum(R0(:).^2) / (p * (p - 1));
+    
+    % Steps 1 to p-1: Partial out m components
+    for m = 1:(p - 1)
+        A_m = A(:, 1:m);
+        C_star = R - (A_m * A_m');
+        d = real(diag(C_star));
+        
+        % Stop if residual variance hits machine precision (e.g., rank-31 average-referenced EEG)
+        if any(d <= 1e-8)
+            break;
+        end
+        
+        inv_sqrt_d = diag(1 ./ sqrt(d));
+        R_star = inv_sqrt_d * C_star * inv_sqrt_d;
+        R_star = R_star - diag(diag(R_star)); % Zero out diagonal
+        map_values(m + 1) = sum(R_star(:).^2) / (p * (p - 1));
+    end
+    
+    [~, min_idx] = min(map_values, [], 'omitnan');
+    num_factors = max(1, min_idx - 1); % Convert 1-based index back to 0-based factor count
+end
+
+function q_vec = local_bh_fdr_vec(p_vec)
+    m = length(p_vec);
+    [p_sort, sort_idx] = sort(p_vec(:));
+    q_sort = p_sort .* (m ./ (1:m)');
+    for k_d = (m - 1):-1:1
+        q_sort(k_d) = min(q_sort(k_d), q_sort(k_d + 1));
+    end
+    q_vec = ones(size(p_vec));
+    q_vec(sort_idx) = min(1, q_sort);
+end
 %% =========================================================================
 %% FIGURE 1C: MULTI-CHANNEL STACKED ERPs (1x5 LAYOUT, [-0.6, 1.0 s] WINDOW)
 %% =========================================================================
@@ -2664,7 +2784,7 @@ fprintf('\nGenerating Figure 3C: Per-Direction Delta Latency Violin Plots (+15 p
 
 plot_bands  = {'Raw', 'Alpha', 'Beta', 'BetaAlphaRatio'};
 band_titles = {'Broadband Raw', 'Alpha (8–12 Hz)', 'Beta (15–30 Hz)', 'Beta/Alpha Ratio'};
-raw_num_sig = 3;
+raw_num_sig = min(3, cfg.m);
 
 % Locked 26:7.5 Aspect Ratio (2600 x 750 px) for both PNG & Vector SVG
 fig3C = figure('Units', 'pixels', 'Position', [30, 60, 2200, 900], ...
@@ -3612,16 +3732,16 @@ for g = 1:length(subj_group_names)
 end
 
 %% =========================================================================
-%% GENERATE PNAS TABLE 1: SUMMARY OF GAIN, GEOMETRY, TIMING & SUSTAINED SHARE (TWO-TAILED)
+%% GENERATE PNAS TABLE 1: SUMMARY OF GAIN, GEOMETRY, TIMING & SUSTAINED SHARE
+%% (PER-DIRECTION TWO-TAILED WILCOXON + BH-FDR ACROSS XI_1..XI_3; NO DIRECTION AVERAGING)
 %% =========================================================================
-% Ensure raw_num_sig is locked to the 3 validated directions
 if ~exist('raw_num_sig', 'var') || isempty(raw_num_sig)
-    raw_num_sig = 3;
+    raw_num_sig = min(3, cfg.m);
 end
 
-fprintf('\n===============================================================================================================================\n');
-fprintf(' PNAS TABLE 1: FREQUENCY-SPECIFIC DIVISION OF LABOR (TWO-TAILED WILCOXON SIGNED-RANK TESTS ACROSS %d DIRECTIONS)\n', raw_num_sig);
-fprintf('===============================================================================================================================\n');
+fprintf('\n========================================================================================================================================\n');
+fprintf(' PNAS TABLE 1: FREQUENCY-SPECIFIC DIVISION OF LABOR (PER-DIRECTION TWO-TAILED WILCOXON + BH-FDR ACROSS %d DIRECTIONS)\n', raw_num_sig);
+fprintf('========================================================================================================================================\n');
 
 % Fallback definition for clean_name if not already in memory
 if ~exist('clean_name', 'var') || ~isa(clean_name, 'function_handle')
@@ -3635,8 +3755,10 @@ if ~exist('clean_name', 'var') || ~isa(clean_name, 'function_handle')
         'P3_missing', 'Rand. Null');
 end
 
-% Standardize band names (e.g., 'BetaAlphaRatio' -> 'Beta/Alpha Ratio', 'Broadband' -> 'Raw')
 clean_band = @(b) strrep(strrep(b, 'BetaAlphaRatio', 'Beta/Alpha Ratio'), 'Broadband', 'Raw');
+
+% Inline helper for Benjamini-Hochberg FDR across raw_num_sig directions
+bh_fdr_vec = @(p_in) local_bh_fdr_vec(p_in);
 
 t1_band = {}; t1_cond = {}; t1_gain = {}; t1_geom = {}; t1_lat = {}; t1_sust = {};
 
@@ -3644,62 +3766,94 @@ for b = 1:length(plot_bands)
     b_name = plot_bands{b};
     b_disp = clean_band(b_name);
     
-    G_mat  = aggregate_G.(b_name).cohort(1).subj_data;    % [5 x n_ret]
-    LR_mat = aggregate_log_r.(b_name).cohort(1).subj_data;% [5 x m x n_ret]
-    LT_mat = aggregate_lat.(b_name).cohort(1).subj_data;  % [5 x n_ret]
-    SU_mat = aggregate_sust.(b_name).cohort(1).subj_data; % [5 x n_ret]
+    G_mat  = aggregate_G.(b_name).cohort(1).subj_data;        % [5 x n_ret] (Global manifold gain)
+    LR_mat = aggregate_log_r.(b_name).cohort(1).subj_data;    % [5 x m x n_ret]
+    LT_mat = aggregate_lat.(b_name).cohort(1).subj_dir_data;  % [5 x m x n_ret] (Per-direction latency)
+    SU_mat = aggregate_sust.(b_name).cohort(1).subj_dir_data; % [5 x m x n_ret] (Per-direction sustained %)
     
     for c_i = 1:length(cfg.all_conds)
         c_str  = cfg.all_conds{c_i};
-        c_disp = clean_name(c_str); % Use descriptive condition label
+        c_disp = clean_name(c_str);
         
-        % 1. Gain (G +/- SEM, TWO-TAILED signrank p vs P1 / Cued)
+        % 1. Global Gain (G +/- SEM, two-tailed signrank p vs. Cued)
         g_vals = G_mat(c_i, :);
-        p_g    = 1.000; 
+        g_ref  = G_mat(1, :);
+        p_g    = 1.000;
         if c_i > 1
-            p_g = signrank(g_vals, G_mat(1, :), 'tail', 'both');
-        end
-        g_str = sprintf('%.2f +/- %.2f (p=%.3f)', mean(g_vals,'omitnan'), std(g_vals,0,'omitnan')/sqrt(length(g_vals)), p_g);
-        
-        % 2. Geometry range across Xi_1..Xi_3 + min TWO-TAILED FDR-corrected q across the 3 directions
-        lr_means = mean(squeeze(LR_mat(c_i, 1:raw_num_sig, :)), 2, 'omitnan');
-        p_dirs   = ones(raw_num_sig, 1);
-        if c_i > 1
-            for k_d = 1:raw_num_sig
-                d_vec = squeeze(LR_mat(c_i, k_d, :));
-                p_dirs(k_d) = signrank(d_vec, 0, 'tail', 'both');
+            vg = isfinite(g_vals) & isfinite(g_ref);
+            if sum(vg) > 1
+                p_g = signrank(g_vals(vg), g_ref(vg), 'tail', 'both');
             end
         end
-        % Benjamini-Hochberg FDR across raw_num_sig = 3 directions
-        [p_sort, sort_idx] = sort(p_dirs);
-        q_sort = p_sort .* (raw_num_sig ./ (1:raw_num_sig)');
-        for k_d = (raw_num_sig - 1):-1:1
-            q_sort(k_d) = min(q_sort(k_d), q_sort(k_d+1));
+        g_str = sprintf('%.2f +/- %.2f (p=%.3f)', ...
+            mean(g_vals, 'omitnan'), std(g_vals, 0, 'omitnan') / sqrt(sum(isfinite(g_vals))), p_g);
+        
+        % 2. Geometry log(r_i): Per-direction range + min two-tailed p & BH-FDR q across Xi_1..Xi_3
+        lr_means = nan(raw_num_sig, 1);
+        p_lr     = ones(raw_num_sig, 1);
+        for k_d = 1:raw_num_sig
+            d_vec = reshape(LR_mat(c_i, k_d, :), 1, []);
+            d_vec = d_vec(isfinite(d_vec));
+            lr_means(k_d) = mean(d_vec, 'omitnan');
+            if c_i > 1 && length(d_vec) > 1
+                p_lr(k_d) = signrank(d_vec, 0, 'tail', 'both');
+            end
         end
-        q_dirs = ones(raw_num_sig, 1);
-        q_dirs(sort_idx) = min(1, q_sort);
+        q_lr = bh_fdr_vec(p_lr);
+        [min_p_lr, best_k_lr] = min(p_lr);
+        if c_i == 1
+            geom_str = '[+0.00, +0.00] (p=1.000, q=1.000)';
+        else
+            geom_str = sprintf('[%+.2f, %+.2f] (min p=%.3f @ Xi_%d, q=%.3f)', ...
+                min(lr_means), max(lr_means), min_p_lr, best_k_lr, q_lr(best_k_lr));
+        end
         
-        geom_str = sprintf('[%+.2f, %+.2f] (min p=%.3f, q=%.3f)', min(lr_means), max(lr_means), min(p_dirs), min(q_dirs));
-        
-        % 3. Latency shift (only for stimulus-delivered Cued, Unpred. 500, Rand. 500, TWO-TAILED)
+        % 3. Latency shift (ms): Per-direction range + min two-tailed p & BH-FDR q across Xi_1..Xi_3
         if ismember(c_str, {'P1', 'P2_500', 'P3_500'})
-            lt_vals = LT_mat(c_i, :);
-            p_lt    = 1.000; 
-            if c_i > 1
-                p_lt = signrank(lt_vals, 0, 'tail', 'both');
+            lt_means = nan(raw_num_sig, 1);
+            p_lt     = ones(raw_num_sig, 1);
+            for k_d = 1:raw_num_sig
+                d_vec = reshape(LT_mat(c_i, k_d, :), 1, []);
+                d_vec = d_vec(isfinite(d_vec));
+                lt_means(k_d) = mean(d_vec, 'omitnan');
+                if c_i > 1 && length(d_vec) > 1
+                    p_lt(k_d) = signrank(d_vec, 0, 'tail', 'both');
+                end
             end
-            lat_str = sprintf('%+.1f +/- %.1f ms (p=%.3f)', mean(lt_vals,'omitnan'), std(lt_vals,0,'omitnan')/sqrt(length(lt_vals)), p_lt);
+            q_lt = bh_fdr_vec(p_lt);
+            [min_p_lt, best_k_lt] = min(p_lt);
+            if c_i == 1
+                lat_str = '[+0.0, +0.0] ms (p=1.000, q=1.000)';
+            else
+                lat_str = sprintf('[%+.1f, %+.1f] ms (min p=%.3f @ Xi_%d, q=%.3f)', ...
+                    min(lt_means), max(lt_means), min_p_lt, best_k_lt, q_lt(best_k_lt));
+            end
         else
             lat_str = 'N/A (Withheld)';
         end
         
-        % 4. Sustained Share (%, TWO-TAILED signrank p vs P1 / Cued)
-        su_vals = SU_mat(c_i, :);
-        p_su    = 1.000; 
-        if c_i > 1
-            p_su = signrank(su_vals, SU_mat(1, :), 'tail', 'both');
+        % 4. Sustained Share (%): Per-direction range + min two-tailed p & BH-FDR q vs. Cued across Xi_1..Xi_3
+        su_means = nan(raw_num_sig, 1);
+        p_su     = ones(raw_num_sig, 1);
+        for k_d = 1:raw_num_sig
+            d_vec   = reshape(SU_mat(c_i, k_d, :), 1, []);
+            ref_vec = reshape(SU_mat(1,   k_d, :), 1, []);
+            su_means(k_d) = mean(d_vec, 'omitnan');
+            if c_i > 1
+                vs = isfinite(d_vec) & isfinite(ref_vec);
+                if sum(vs) > 1
+                    p_su(k_d) = signrank(d_vec(vs), ref_vec(vs), 'tail', 'both');
+                end
+            end
         end
-        sust_str = sprintf('%.2f +/- %.2f%% (p=%.3f)', mean(su_vals,'omitnan'), std(su_vals,0,'omitnan')/sqrt(length(su_vals)), p_su);
+        q_su = bh_fdr_vec(p_su);
+        [min_p_su, best_k_su] = min(p_su);
+        if c_i == 1
+            sust_str = sprintf('[%.2f, %.2f]%% (p=1.000, q=1.000)', min(su_means), max(su_means));
+        else
+            sust_str = sprintf('[%.2f, %.2f]%% (min p=%.3f @ Xi_%d, q=%.3f)', ...
+                min(su_means), max(su_means), min_p_su, best_k_su, q_su(best_k_su));
+        end
         
         t1_band{end+1,1} = b_disp; 
         t1_cond{end+1,1} = c_disp;
@@ -3708,15 +3862,15 @@ for b = 1:length(plot_bands)
         t1_lat{end+1,1}  = lat_str; 
         t1_sust{end+1,1} = sust_str;
         
-        fprintf('%-16s | %-14s | Gain: %-24s | Geom: %-36s | Lat: %-26s | Sust: %s\n', ...
+        fprintf('%-16s | %-12s | Gain: %-23s | Geom: %-44s | Lat: %-46s | Sust: %s\n', ...
             b_disp, c_disp, g_str, geom_str, lat_str, sust_str);
     end
 end
 
 Table1_PNAS = table(t1_band, t1_cond, t1_gain, t1_geom, t1_lat, t1_sust, ...
-    'VariableNames', {'Band', 'Condition', 'Global_Gain_G', 'Geometry_LogR_Range', 'Delta_Latency_ms', 'Sustained_Share_Pct'});
+    'VariableNames', {'Band', 'Condition', 'Global_Gain_G', 'Geometry_LogR_Range', 'Delta_Latency_ms_Range', 'Sustained_Share_Pct_Range'});
 writetable(Table1_PNAS, fullfile(output_path, 'Table1_PNAS_Division_of_Labor.csv'));
-fprintf('  -> Successfully exported Table 1 to: %s\n', fullfile(output_path, 'Table1_PNAS_Division_of_Labor.csv'));
+fprintf('  -> Successfully exported Per-Direction Table 1 to: %s\n', fullfile(output_path, 'Table1_PNAS_Division_of_Labor.csv'));
 
 %% =========================================================================
 %% SUPPLEMENTAL TABLE 2: PER-DIRECTION LOG VARIANCE RATIOS (log r_i, TWO-TAILED)
