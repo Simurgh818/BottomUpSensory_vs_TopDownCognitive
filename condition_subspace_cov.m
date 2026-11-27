@@ -956,125 +956,186 @@ for band_idx = 1:length(bands_to_process)
         'valid_retained_subjs', 'Xi_template', 'match_order_log');
     
     % ------------------------------------------------------------------
-    %% FIGURE 2B (DELIVERABLE B): SPATIAL TOPOGRAPHIES (INDEPENDENT BASES)
+    %% FIGURE 2B: SPATIAL TOPOGRAPHIES (BEFORE vs. AFTER HUNGARIAN ALIGNMENT)
     % ------------------------------------------------------------------
+    % Tip: If a specific subject swapped components (see match_order_log printout),
+    % you can include them in subjs_topo (e.g., subjs_topo = [1, 2, 5, 7];)
     subjs_topo = valid_retained_subjs(1:min(4, length(valid_retained_subjs)));
     n_rows_B   = length(subjs_topo);
     
-    figB = figure('Position', [100, 100, 220 * cfg.m + 120, 210 * n_rows_B], 'Color', 'w', 'Visible', 'off');
-    
-    for r_idx = 1:n_rows_B
-        s = subjs_topo(r_idx);
+    % Sign-align Xi_unaligned to Subject 1 (no reordering) purely for visual polarity consistency
+    Xi_unaligned_signed = Xi_unaligned;
+    ref_align_subj      = valid_retained_subjs(1);
+    for s = valid_retained_subjs(2:end)
         for k = 1:cfg.m
-            ax_b = subplot(n_rows_B, cfg.m, (r_idx - 1) * cfg.m + k);
-            pos_b = get(ax_b, 'Position');
-            pos_b(1) = pos_b(1) * 0.92;
-            pos_b(3) = pos_b(3) * 0.92;
-            set(ax_b, 'Position', pos_b, 'Color', 'w');
-            
-            topoplot(Xi_aligned(:, k, s), EEG.chanlocs, 'maplimits', [-0.4, 0.4], ...
-                'electrodes', 'on', 'style', 'map', 'shading', 'interp', ...
-                'colormap', parula(256));
-            colormap(ax_b, parula(256)); clim(ax_b, [-0.4, 0.4]);
-            
-            % Column header (\xi_1 ... \xi_5) on the top row
-            if r_idx == 1
-                title(sprintf('\\xi_%d', k), 'FontSize', 24, 'FontWeight', 'bold');
-            end
-            
-            % Row label (Subj 1 ... Subj 4) on the first column
-            if k == 1
-                text(-0.75, 0, sprintf('Subj %d', s), 'Rotation', 90, ...
-                    'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', ...
-                    'FontSize', 20, 'FontWeight', 'bold');
+            if dot(Xi_unaligned_signed(:, k, s), Xi_unaligned_signed(:, k, ref_align_subj)) < 0
+                Xi_unaligned_signed(:, k, s) = -Xi_unaligned_signed(:, k, s);
             end
         end
     end
     
-    % (sgtitle completely removed per lab feedback)
+    topo_stages_B = { ...
+        'Before Hungarian Alignment', 'Figure_2B_Deliverable_B_Topos_BeforeMatchPairs', Xi_unaligned_signed; ...
+        'After Hungarian Alignment',  'Figure_2B_Deliverable_B_Topos_AfterMatchPairs',  Xi_aligned};
     
-    cb_B = colorbar('Position', [0.91, 0.15, 0.018, 0.72]);
-    cb_B.Limits = [-0.4, 0.4]; cb_B.Ticks = -0.4 : 0.2 : 0.4;
-    cb_B.Label.String = 'Spatial Weight (a.u.)'; cb_B.Label.FontSize = 20;
-    cb_B.Label.FontWeight = 'bold'; cb_B.FontSize = 16;
+    fig_w_B = 220 * cfg.m + 120;
+    fig_h_B = 210 * n_rows_B;
     
-    colormap(figB, parula(256));
-    all_axes_B = findall(figB, 'type', 'axes');
-    for a = 1:length(all_axes_B), colormap(all_axes_B(a), parula(256)); end
-
-    % --- CRITICAL FIX: Override EEGLAB topoplot's blue background ---
-    set(figB, 'Color', 'w', 'InvertHardcopy', 'off');
-    
-    save_file_B = fullfile(group_dir, 'Figure_2B_Deliverable_B_Topos');
-    try
-        exportgraphics(figB, [save_file_B, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
-        saveas(figB, [save_file_B, '.svg']);
-    catch
-        saveas(figB, [save_file_B, '.png']);
-    end
-    close(figB);
-
-    % ------------------------------------------------------------------
-    %% FIGURE 2C: COMBINED HEATMAPS & PERMUTATION HISTOGRAMS (ALIGNED 2 x m)
-    % ------------------------------------------------------------------
-    n_ret = length(valid_retained_subjs);
-    num_pairs = (n_ret * (n_ret - 1)) / 2;
-    n_perms = 1000;
-
-    % --- 1. Compute Pairwise Absolute Cosine Similarities ---
-    subj_subj_sim = nan(n_ret, n_ret, cfg.m);
-    true_mean_sim = zeros(cfg.m, 1);
-    
-    for k = 1:cfg.m
-        pair_sims = zeros(num_pairs, 1);
-        p_idx = 1;
-        for idx1 = 1:n_ret
-            s1 = valid_retained_subjs(idx1);
-            for idx2 = 1:n_ret
-                s2 = valid_retained_subjs(idx2);
-                val_sim = abs(dot(Xi_aligned(:, k, s1), Xi_aligned(:, k, s2)));
-                subj_subj_sim(idx1, idx2, k) = val_sim;
-                if idx2 > idx1
-                    pair_sims(p_idx) = val_sim;
-                    p_idx = p_idx + 1;
+    for st_b = 1:size(topo_stages_B, 1)
+        stage_lbl_B = topo_stages_B{st_b, 1};
+        file_name_B = topo_stages_B{st_b, 2};
+        Xi_plot_B   = topo_stages_B{st_b, 3};
+        
+        figB = figure('Units', 'pixels', 'Position', [100, 100, fig_w_B, fig_h_B], ...
+            'Color', 'w', 'Visible', 'off', ...
+            'Name', sprintf('Figure 2B (%s): %s', band_name, stage_lbl_B), ...
+            'PaperUnits', 'inches', 'PaperSize', [fig_w_B/100, fig_h_B/100], ...
+            'PaperPosition', [0, 0, fig_w_B/100, fig_h_B/100], 'PaperPositionMode', 'manual');
+        
+        for r_idx = 1:n_rows_B
+            s = subjs_topo(r_idx);
+            for k = 1:cfg.m
+                ax_b = subplot(n_rows_B, cfg.m, (r_idx - 1) * cfg.m + k);
+                pos_b = get(ax_b, 'Position');
+                pos_b(1) = pos_b(1) * 0.92;
+                pos_b(3) = pos_b(3) * 0.92;
+                set(ax_b, 'Position', pos_b, 'Color', 'w');
+                
+                topoplot(Xi_plot_B(:, k, s), EEG.chanlocs, 'maplimits', [-0.4, 0.4], ...
+                    'electrodes', 'on', 'style', 'map', 'shading', 'interp', ...
+                    'colormap', parula(256));
+                colormap(ax_b, parula(256)); clim(ax_b, [-0.4, 0.4]);
+                
+                % Column header (\xi_1 ... \xi_m) on the top row
+                if r_idx == 1
+                    title(sprintf('\\xi_%d', k), 'FontSize', 24, 'FontWeight', 'bold');
+                end
+                
+                % Row label (Subj ID) on the first column
+                if k == 1
+                    text(-0.75, 0, sprintf('Subj %d', s), 'Rotation', 90, ...
+                        'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', ...
+                        'FontSize', 20, 'FontWeight', 'bold');
                 end
             end
         end
-        true_mean_sim(k) = mean(pair_sims);
+        
+        cb_B = colorbar('Position', [0.91, 0.15, 0.018, 0.72]);
+        cb_B.Limits           = [-0.4, 0.4];
+        cb_B.Ticks            = -0.4 : 0.2 : 0.4;
+        cb_B.Label.String     = 'Spatial Weight (a.u.)';
+        cb_B.Label.FontSize   = 20;
+        cb_B.Label.FontWeight = 'bold';
+        cb_B.FontSize         = 16;
+        
+        colormap(figB, parula(256));
+        all_axes_B = findall(figB, 'type', 'axes');
+        for a = 1:length(all_axes_B), colormap(all_axes_B(a), parula(256)); end
+        
+        set(figB, 'Color', 'w', 'InvertHardcopy', 'off');
+        set(figB, 'PaperUnits', 'inches', 'PaperSize', [fig_w_B/100, fig_h_B/100], ...
+            'PaperPosition', [0, 0, fig_w_B/100, fig_h_B/100], 'PaperPositionMode', 'manual');
+        
+        save_file_B = fullfile(group_dir, file_name_B);
+        exportgraphics(figB, [save_file_B, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
+        print(figB, [save_file_B, '.svg'], '-dsvg', '-vector');
+        fprintf('  -> Exported Figure 2B (%s): %s\n', stage_lbl_B, [save_file_B, '.png']);
+        close(figB);
     end
 
-    % --- 2. Compute 1,000-Iteration Channel-Shuffled + Hungarian-Aligned Permutation Test ---
-    % Applies the exact same group-template + matchpairs alignment to each null iteration
-    % so any optimization boost from Hungarian matching is fully accounted for in the null.
+    % ------------------------------------------------------------------
+    %% FIGURE 2C: COMBINED HEATMAPS & PERMUTATION HISTOGRAMS
+    %% (GENERATES BOTH BEFORE-ALIGNMENT AND AFTER-HUNGARIAN-NULL VERSIONS)
+    % ------------------------------------------------------------------
+    n_ret     = length(valid_retained_subjs);
+    num_pairs = (n_ret * (n_ret - 1)) / 2;
+    n_perms   = 1000;
+    triu_mask = triu(true(n_ret), 1); % Upper triangle (66 unique subject pairs)
+    
+    % ==================================================================
+    % STAGE 1: BEFORE ALIGNMENT (UNALIGNED EIGENVECTORS + UNALIGNED NULL)
+    % ==================================================================
+    subj_subj_sim_before = nan(n_ret, n_ret, cfg.m);
+    true_mean_sim_before = zeros(cfg.m, 1);
+    for k = 1:cfg.m
+        Uk = squeeze(Xi_unaligned(:, k, valid_retained_subjs)); % [32 x n_ret]
+        Sk = abs(Uk' * Uk);
+        subj_subj_sim_before(:, :, k) = Sk;
+        true_mean_sim_before(k)       = mean(Sk(triu_mask));
+    end
+    
+    off_diag_sims = [];
+    for idx1 = 1:n_ret
+        s1 = valid_retained_subjs(idx1);
+        for idx2 = (idx1 + 1):n_ret
+            s2 = valid_retained_subjs(idx2);
+            for k1 = 1:cfg.m
+                for k2 = 1:cfg.m
+                    if k1 ~= k2
+                        v1 = Xi_unaligned(:, k1, s1);
+                        v2 = Xi_unaligned(:, k2, s2);
+                        off_diag_sims(end+1, 1) = abs(dot(v1, v2)) / (norm(v1) * norm(v2) + eps); %#ok<AGROW>
+                    end
+                end
+            end
+        end
+    end
+    
+    null_mean_sim_before = zeros(cfg.m, n_perms);
+    p_vals_before        = zeros(cfg.m, 1);
+    thresh_95_before     = zeros(cfg.m, 1);
+    
+    rng(cfg.seed + 999);
+    for p_idx = 1:n_perms
+        for k = 1:cfg.m
+            rand_picks = randi(length(off_diag_sims), num_pairs, 1);
+            null_mean_sim_before(k, p_idx) = mean(off_diag_sims(rand_picks));
+        end
+    end
+    for k = 1:cfg.m
+        p_vals_before(k)    = (1 + sum(null_mean_sim_before(k, :) >= true_mean_sim_before(k))) / (1 + n_perms);
+        thresh_95_before(k) = prctile(null_mean_sim_before(k, :), 95);
+    end
+    
+    % ==================================================================
+    % STAGE 2: AFTER ALIGNMENT (HUNGARIAN-MATCHED EIGENVECTORS + HUNGARIAN NULL)
+    % ==================================================================
+    subj_subj_sim = nan(n_ret, n_ret, cfg.m);
+    true_mean_sim = zeros(cfg.m, 1);
+    for k = 1:cfg.m
+        Uk = squeeze(Xi_aligned(:, k, valid_retained_subjs)); % [32 x n_ret]
+        Sk = abs(Uk' * Uk);
+        subj_subj_sim(:, :, k) = Sk;
+        true_mean_sim(k)       = mean(Sk(triu_mask));
+    end
+    
     null_mean_sim = zeros(cfg.m, n_perms);
     p_vals        = zeros(cfg.m, 1);
     thresh_95     = zeros(cfg.m, 1);
     
-    % Pre-extract retained subjects' unaligned bases & trace-normalized covariances
     Xi_ret_raw = Xi_unaligned(:, :, valid_retained_subjs); % [32 x m x n_ret]
     C_ret_raw  = C_all_subjs(:, :, valid_retained_subjs);  % [32 x 32 x n_ret]
-    triu_mask  = triu(true(n_ret), 1);                     % Upper triangle (66 unique subject pairs)
     
     rng(cfg.seed + 999);
     for p_idx = 1:n_perms
         Xi_null_raw = zeros(cfg.num_ch, cfg.m, n_ret);
         C_null_sum  = zeros(cfg.num_ch, cfg.num_ch);
         
-        % (a) Independently permute the 32 channels for each subject (preserves orthonormality)
+        % (a) Independently shuffle 32 channels per subject (preserves orthonormality)
         for idx_s = 1:n_ret
             ch_perm = randperm(cfg.num_ch);
             Xi_null_raw(:, :, idx_s) = Xi_ret_raw(ch_perm, :, idx_s);
             C_null_sum = C_null_sum + C_ret_raw(ch_perm, ch_perm, idx_s);
         end
         
-        % (b) Build null group covariance template (identical to observed pipeline)
-        C_null_mean = (C_null_sum / n_ret);
-        C_null_mean = (C_null_mean + C_null_mean') / 2; % Enforce exact symmetry
+        % (b) Null group covariance template
+        C_null_mean = C_null_sum / n_ret;
+        C_null_mean = (C_null_mean + C_null_mean') / 2;
         [V_null_t, D_null_t] = eig(C_null_mean, 'vector');
         [~, ord_null_t]      = sort(real(D_null_t), 'descend');
         Xi_tmpl_null         = real(V_null_t(:, ord_null_t(1:cfg.m)));
         
-        % (c) Run Hungarian (matchpairs) alignment per subject against the null template
+        % (c) Hungarian (matchpairs) alignment per subject against null template
         Xi_null_matched = zeros(cfg.num_ch, cfg.m, n_ret);
         for idx_s = 1:n_ret
             Xi_s_null = Xi_null_raw(:, :, idx_s);
@@ -1085,10 +1146,10 @@ for band_idx = 1:length(bands_to_process)
             Xi_null_matched(:, :, idx_s) = Xi_s_null(:, perm_n);
         end
         
-        % (d) Vectorized mean pairwise |cosine similarity| across all 66 subject pairs
+        % (d) Vectorized mean pairwise |cosine similarity| across 66 subject pairs
         for k = 1:cfg.m
-            Uk = squeeze(Xi_null_matched(:, k, :)); % [32 x n_ret]
-            S_k = abs(Uk' * Uk);                    % [n_ret x n_ret]
+            Uk  = squeeze(Xi_null_matched(:, k, :));
+            S_k = abs(Uk' * Uk);
             null_mean_sim(k, p_idx) = mean(S_k(triu_mask));
         end
     end
@@ -1097,119 +1158,131 @@ for band_idx = 1:length(bands_to_process)
         p_vals(k)    = (1 + sum(null_mean_sim(k, :) >= true_mean_sim(k))) / (1 + n_perms);
         thresh_95(k) = prctile(null_mean_sim(k, :), 95);
     end
-
-    % --- 3. Render Combined Figure with Proportional Spacing ---
-    fig_w = 1920; 
+    
+    % Save both Before and After metrics (After kept under canonical field names for downstream code)
+    save(fullfile(group_dir, 'subj_subj_similarity.mat'), ...
+        'subj_subj_sim', 'valid_retained_subjs', 'Xi_aligned', 'Xi_unaligned', ...
+        'true_mean_sim', 'null_mean_sim', 'p_vals', 'thresh_95', ...
+        'subj_subj_sim_before', 'true_mean_sim_before', 'null_mean_sim_before', ...
+        'p_vals_before', 'thresh_95_before');
+    
+    % ==================================================================
+    % RENDER BOTH FIGURE 2C VERSIONS (BEFORE & AFTER HUNGARIAN ALIGNMENT)
+    % ==================================================================
+    fig2C_stages = { ...
+        'BeforeMatchPairs', subj_subj_sim_before, true_mean_sim_before, null_mean_sim_before, p_vals_before, thresh_95_before; ...
+        'AfterMatchPairs',  subj_subj_sim,        true_mean_sim,        null_mean_sim,        p_vals,        thresh_95};
+    
+    fig_w = 1920;
     fig_h = 880;
-    figC_comb = figure('Position', [60, 40, fig_w, fig_h], 'Color', 'w', 'Visible', 'off');
-
-    % Horizontal grid alignment across all m directions
-    left_m  = 0.065;
-    right_m = 0.085;
-    h_gap   = 0.024;
-
-    avail_w = 1.0 - left_m - right_m;
-    col_w   = (avail_w - (cfg.m - 1) * h_gap) / cfg.m;
-
-    % Row Heights: Heatmap is square; Histogram is scaled to 75% height
-    h_hm   = (col_w * fig_w) / fig_h;   % Height of square heatmap
-    h_hist = 0.75 * h_hm;               % Shortened to 75% of heatmap height
-
-    % Vertical spacing with generous gap (0.140) to prevent label/title crash
-    y_hist = 0.090;
-    v_gap  = 0.140;                     % Clear 120+ px buffer between Subject label and p-value title
-    y_hm   = y_hist + h_hist + v_gap;
-
-    % ===== ROW 1: PAIRWISE COSINE SIMILARITY HEATMAPS =====
-    for k = 1:cfg.m
-        x_col = left_m + (k - 1) * (col_w + h_gap);
-        ax_hm = axes('Position', [x_col, y_hm, col_w, h_hm], 'Color', 'w');
-        
-        imagesc(ax_hm, subj_subj_sim(:, :, k));
-        colormap(ax_hm, parula(256)); clim(ax_hm, [0, 1]); axis(ax_hm, 'square');
-        set(ax_hm, 'FontSize', 16, 'FontWeight', 'bold', 'LineWidth', 1.2, 'TickDir', 'out');
-        
-        title(ax_hm, sprintf('\\xi_%d', k), 'FontSize', 24, 'FontWeight', 'bold');
-        xticks(ax_hm, [1, n_ret]); yticks(ax_hm, [1, n_ret]);
-        xlabel(ax_hm, 'Subject', 'FontSize', 16, 'FontWeight', 'bold');
-        
-        if k == 1
-            ylabel(ax_hm, 'Subject Index', 'FontSize', 20, 'FontWeight', 'bold');
-        else
-            yticklabels(ax_hm, {});
-        end
-    end
-
-    % ===== SHORTENED COLORBAR (RESTRICTED TO HEATMAP ROW ONLY) =====
-    x_cb = left_m + cfg.m * col_w + (cfg.m - 1) * h_gap + 0.015;
-    w_cb = 0.012;
-    ax_cb = axes('Position', [x_cb, y_hm, w_cb, h_hm], 'Visible', 'off');
-    colormap(ax_cb, parula(256)); clim(ax_cb, [0, 1]);
-    cb_sim = colorbar(ax_cb, 'Position', [x_cb, y_hm, w_cb, h_hm]);
     
-    cb_sim.AxisLocation  = 'out';
-    cb_sim.TickDirection = 'out';
-    cb_sim.FontSize      = 15;
-    cb_sim.Label.String  = '|Cosine Similarity|';
-    cb_sim.Label.FontSize = 18;
-    cb_sim.Label.FontWeight = 'bold';
-
-    % ===== ROW 2: PERMUTATION TEST HISTOGRAMS ALIGNED BELOW =====
-    for k = 1:cfg.m
-        x_col = left_m + (k - 1) * (col_w + h_gap);
-        ax_hist = axes('Position', [x_col, y_hist, col_w, h_hist], 'Color', 'w');
-        hold(ax_hist, 'on');
-        set(ax_hist, 'FontSize', 15, 'FontWeight', 'bold', 'LineWidth', 1.2, 'TickDir', 'out');
+    for st_c = 1:size(fig2C_stages, 1)
+        st_tag  = fig2C_stages{st_c, 1};
+        sim_mat = fig2C_stages{st_c, 2};
+        obs_sim = fig2C_stages{st_c, 3};
+        nul_sim = fig2C_stages{st_c, 4};
+        p_vec   = fig2C_stages{st_c, 5};
+        th_vec  = fig2C_stages{st_c, 6};
         
-        % Null distribution histogram
-        histogram(ax_hist, null_mean_sim(k, :), 30, 'Normalization', 'probability', ...
-            'FaceColor', [0.72 0.72 0.72], 'EdgeColor', 'none');
+        figC_comb = figure('Units', 'pixels', 'Position', [60, 40, fig_w, fig_h], ...
+            'Color', 'w', 'Visible', 'off', ...
+            'Name', sprintf('Figure 2C (%s — %s)', band_name, st_tag), ...
+            'PaperUnits', 'inches', 'PaperSize', [fig_w/100, fig_h/100], ...
+            'PaperPosition', [0, 0, fig_w/100, fig_h/100], 'PaperPositionMode', 'manual');
         
-        % 95% One-tailed threshold line
-        xline(ax_hist, thresh_95(k), 'k--', 'LineWidth', 1.8, 'Label', '95% Thresh', ...
-            'LabelOrientation', 'horizontal', 'LabelVerticalAlignment', 'top', ...
-            'LabelHorizontalAlignment', 'left', 'FontSize', 13);
+        left_m  = 0.065;
+        right_m = 0.085;
+        h_gap   = 0.024;
+        avail_w = 1.0 - left_m - right_m;
+        col_w   = (avail_w - (cfg.m - 1) * h_gap) / cfg.m;
         
-        % Observed true similarity line
-        if p_vals(k) < 0.05
-            line_color = [0.80 0.40 0.00]; % Okabe-Ito vermillion
-        else
-            line_color = [0.25 0.25 0.25];
+        h_hm   = (col_w * fig_w) / fig_h;
+        h_hist = 0.75 * h_hm;
+        y_hist = 0.090;
+        v_gap  = 0.140;
+        y_hm   = y_hist + h_hist + v_gap;
+        
+        % ROW 1: PAIRWISE COSINE SIMILARITY HEATMAPS
+        for k = 1:cfg.m
+            x_col = left_m + (k - 1) * (col_w + h_gap);
+            ax_hm = axes('Position', [x_col, y_hm, col_w, h_hm], 'Color', 'w');
+            
+            imagesc(ax_hm, sim_mat(:, :, k));
+            colormap(ax_hm, parula(256)); clim(ax_hm, [0, 1]); axis(ax_hm, 'square');
+            set(ax_hm, 'FontSize', 16, 'FontWeight', 'bold', 'LineWidth', 1.2, 'TickDir', 'out');
+            
+            title(ax_hm, sprintf('\\xi_%d', k), 'FontSize', 24, 'FontWeight', 'bold');
+            xticks(ax_hm, [1, n_ret]); yticks(ax_hm, [1, n_ret]);
+            xlabel(ax_hm, 'Subject', 'FontSize', 16, 'FontWeight', 'bold');
+            
+            if k == 1
+                ylabel(ax_hm, 'Subject Index', 'FontSize', 20, 'FontWeight', 'bold');
+            else
+                yticklabels(ax_hm, {});
+            end
         end
-        xline(ax_hist, true_mean_sim(k), '-', 'Color', line_color, 'LineWidth', 2.6, ...
-            'Label', 'True Sim', 'LabelOrientation', 'horizontal', ...
-            'LabelVerticalAlignment', 'middle', 'LabelHorizontalAlignment', 'left', 'FontSize', 13);
         
-        % Title sits with plenty of headroom below the 'Subject' label
-        title(ax_hist, sprintf('p = %.3f', p_vals(k)), 'FontSize', 18, 'FontWeight', 'bold');
-        xlabel(ax_hist, 'Mean |Cosine Sim|', 'FontSize', 16, 'FontWeight', 'bold');
+        % COLORBAR RESTRICTED TO HEATMAP ROW
+        x_cb = left_m + cfg.m * col_w + (cfg.m - 1) * h_gap + 0.015;
+        w_cb = 0.012;
+        ax_cb = axes('Position', [x_cb, y_hm, w_cb, h_hm], 'Visible', 'off');
+        colormap(ax_cb, parula(256)); clim(ax_cb, [0, 1]);
+        cb_sim = colorbar(ax_cb, 'Position', [x_cb, y_hm, w_cb, h_hm]);
+        cb_sim.AxisLocation     = 'out';
+        cb_sim.TickDirection    = 'out';
+        cb_sim.FontSize         = 15;
+        cb_sim.Label.String     = '|Cosine Similarity|';
+        cb_sim.Label.FontSize   = 18;
+        cb_sim.Label.FontWeight = 'bold';
         
-        if k == 1
-            ylabel(ax_hist, 'Probability', 'FontSize', 18, 'FontWeight', 'bold');
-        else
-            yticklabels(ax_hist, {});
+        % ROW 2: PERMUTATION TEST HISTOGRAMS
+        for k = 1:cfg.m
+            x_col = left_m + (k - 1) * (col_w + h_gap);
+            ax_hist = axes('Position', [x_col, y_hist, col_w, h_hist], 'Color', 'w');
+            hold(ax_hist, 'on');
+            set(ax_hist, 'FontSize', 15, 'FontWeight', 'bold', 'LineWidth', 1.2, 'TickDir', 'out');
+            
+            histogram(ax_hist, nul_sim(k, :), 30, 'Normalization', 'probability', ...
+                'FaceColor', [0.72 0.72 0.72], 'EdgeColor', 'none');
+            
+            xline(ax_hist, th_vec(k), 'k--', 'LineWidth', 1.8, 'Label', '95% Thresh', ...
+                'LabelOrientation', 'horizontal', 'LabelVerticalAlignment', 'top', ...
+                'LabelHorizontalAlignment', 'left', 'FontSize', 13);
+            
+            if p_vec(k) < 0.05
+                line_color = [0.80 0.40 0.00]; % Okabe-Ito vermillion
+            else
+                line_color = [0.25 0.25 0.25];
+            end
+            xline(ax_hist, obs_sim(k), '-', 'Color', line_color, 'LineWidth', 2.6, ...
+                'Label', 'True Sim', 'LabelOrientation', 'horizontal', ...
+                'LabelVerticalAlignment', 'middle', 'LabelHorizontalAlignment', 'left', 'FontSize', 13);
+            
+            title(ax_hist, sprintf('p = %.3f', p_vec(k)), 'FontSize', 18, 'FontWeight', 'bold');
+            xlabel(ax_hist, 'Mean |Cosine Sim|', 'FontSize', 16, 'FontWeight', 'bold');
+            
+            if k == 1
+                ylabel(ax_hist, 'Probability', 'FontSize', 18, 'FontWeight', 'bold');
+            else
+                yticklabels(ax_hist, {});
+            end
+            
+            xlim(ax_hist, [0, max([max(nul_sim(k, :)), obs_sim(k)]) * 1.18]);
+            grid(ax_hist, 'on'); box(ax_hist, 'on');
         end
         
-        xlim(ax_hist, [0, max([max(null_mean_sim(k, :)), true_mean_sim(k)]) * 1.18]);
-        grid(ax_hist, 'on'); box(ax_hist, 'on');
-    end
-
-    % Enforce Parula & clean white background
-    all_axes = findall(figC_comb, 'type', 'axes');
-    for a = 1:length(all_axes), colormap(all_axes(a), parula(256)); end
-    set(figC_comb, 'Color', 'w', 'InvertHardcopy', 'off');
-
-    % --- 4. Export Exclusively to Respective Group Directory ---
-    save_comb_main = fullfile(group_dir, 'Figure_2C_Deliverable_C_SubjSubj_Sim_Permutation');
-    
-    try
+        all_axes = findall(figC_comb, 'type', 'axes');
+        for a = 1:length(all_axes), colormap(all_axes(a), parula(256)); end
+        set(figC_comb, 'Color', 'w', 'InvertHardcopy', 'off');
+        set(figC_comb, 'PaperUnits', 'inches', 'PaperSize', [fig_w/100, fig_h/100], ...
+            'PaperPosition', [0, 0, fig_w/100, fig_h/100], 'PaperPositionMode', 'manual');
+        
+        save_comb_main = fullfile(group_dir, sprintf('Figure_2C_Deliverable_C_SubjSubj_Sim_Permutation_%s', st_tag));
         exportgraphics(figC_comb, [save_comb_main, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
-        saveas(figC_comb, [save_comb_main, '.svg']);
-        fprintf('  -> Successfully exported Figure 2C Combined to: %s\n', [save_comb_main, '.png']);
-    catch
-        saveas(figC_comb, [save_comb_main, '.png']);
+        print(figC_comb, [save_comb_main, '.svg'], '-dsvg', '-vector');
+        fprintf('  -> Exported Figure 2C (%s): %s\n', st_tag, [save_comb_main, '.png']);
+        close(figC_comb);
     end
-    close(figC_comb);
 
     % ------------------------------------------------------------------
     %% FIGURES 2D & 2E: FULL m x m CROSS-COMPONENT COSINE SIMILARITY
@@ -1441,9 +1514,11 @@ for band_idx = 1:length(bands_to_process)
             v_ceil = sum((Xi_rep' * XB).^2, 2) / T_win; % [5 x 1]
             V_ceil = sum(v_ceil);                       % Scalar 5D ceiling
             
-            proj_B = Xi_rep' * XB; 
+            % Find Cued's dominant peak and record its polarity (+1 or -1)
+            proj_B = Xi_rep' * XB;
             [~, max_idx_B] = max(abs(proj_B), [], 2);
-            t_lat_ceil = t_eval(max_idx_B); 
+            peak_sign_B    = sign(proj_B(sub2ind(size(proj_B), (1:cfg.m)', max_idx_B)));
+            t_lat_ceil     = t_eval(max_idx_B);
             
             split_vars = struct('iA', iA, 'iB', iB);
             proj_vars  = struct('v_ceil', v_ceil);
@@ -1476,8 +1551,8 @@ for band_idx = 1:length(bands_to_process)
                 G_splits(c, rep, subj)        = G_k;
                 log_r_splits(c, :, rep, subj) = log_r_k;
                 
-                proj_k = Xi_rep' * Xk; 
-                [~, max_idx_k] = max(abs(proj_k), [], 2);
+                proj_k = Xi_rep' * Xk;
+                [~, max_idx_k] = max(proj_k .* peak_sign_B, [], 2);
                 lat_splits(c, :, rep, subj) = (t_eval(max_idx_k) - t_lat_ceil)' * 1000;
                 
                 xbar = mean(Xk, 2); Xd = Xk - xbar;
