@@ -853,6 +853,7 @@ for band_idx = 1:length(bands_to_process)
     if ~exist(group_dir, 'dir'), mkdir(group_dir); end
 
     Xi_all_subjs = nan(cfg.num_ch, cfg.m, num_subjects);
+    C_all_subjs  = nan(cfg.num_ch, cfg.num_ch, num_subjects);
     lam_frac_all = nan(cfg.m, num_subjects);
     gap_all      = nan(cfg.m - 1, num_subjects);
     lam_full_all = nan(cfg.num_ch, num_subjects); 
@@ -884,12 +885,12 @@ for band_idx = 1:length(bands_to_process)
         
         % 2. Centered dynamic covariance across the concatenated 5-condition matrix
         C_A_cent = covCentered(X_concat_A, zeros(cfg.num_ch, 1));
+        C_all_subjs(:, :, s) = C_A_cent / (trace(C_A_cent) + eps); % Trace-normalized for unbiased template
         
         [V, D] = eig(C_A_cent, 'vector');
         [lam, ord] = sort(D, 'descend');
         V = V(:, ord);
         
-        % Retain exactly m = 5 orthogonal spatial modes
         Xi_all_subjs(:, :, s) = V(:, 1:cfg.m);
         lam_frac_all(:, s)    = lam(1:cfg.m) / sum(lam);
         gap_all(:, s)         = (lam(1:cfg.m-1) - lam(2:cfg.m)) ./ lam(1:cfg.m-1);
@@ -898,18 +899,61 @@ for band_idx = 1:length(bands_to_process)
     
     aggregate_spectra.(band_name) = mean(cumsum(lam_full_all(:, valid_retained_subjs), 1), 2, 'omitnan') * 100;
     
-    % Sign-align eigenvectors across participants against Subject 1
-    Xi_aligned = Xi_all_subjs;
+    % Preserve raw eigenvalue-ordered eigenvectors for "Before" heatmap diagnostic
+    Xi_unaligned = Xi_all_subjs;
+    
+    % --- HUNGARIAN (MATCHPAIRS) ALIGNMENT AGAINST GROUP COVARIANCE TEMPLATE ---
+    C_group_mean = mean(C_all_subjs(:, :, valid_retained_subjs), 3, 'omitnan');
+    [V_tmpl, D_tmpl] = eig(C_group_mean, 'vector');
+    [~, ord_tmpl]    = sort(real(D_tmpl), 'descend');
+    Xi_template      = real(V_tmpl(:, ord_tmpl(1:cfg.m)));
+    
+    % Orient template consistently with the first retained subject for visual continuity
     ref_align_subj = valid_retained_subjs(1);
-    for s = valid_retained_subjs(2:end)
-        for k = 1:cfg.m
-            if dot(Xi_aligned(:, k, s), Xi_aligned(:, k, ref_align_subj)) < 0
-                Xi_aligned(:, k, s) = -Xi_aligned(:, k, s);
-            end
+    for k = 1:cfg.m
+        if dot(Xi_template(:, k), Xi_unaligned(:, k, ref_align_subj)) < 0
+            Xi_template(:, k) = -Xi_template(:, k);
         end
     end
     
-    save(fullfile(group_dir, 'spectra.mat'), 'lam_frac_all', 'gap_all', 'valid_retained_subjs');
+    Xi_aligned       = nan(size(Xi_all_subjs));
+    match_order_log  = nan(num_subjects, cfg.m);
+    
+    fprintf('\n--- Hungarian (matchpairs) Component Alignment [%s] ---\n', upper(band_name));
+    for s = valid_retained_subjs
+        Xi_s = Xi_unaligned(:, :, s);
+        
+        % Cost matrix: 1 - |cosine similarity| between template (rows) and subject modes (cols)
+        sim_mat  = abs(Xi_template' * Xi_s); % [m x m], columns are unit-norm
+        cost_mat = 1 - sim_mat;
+        
+        % Solve optimal 1-to-1 assignment minimizing total cost (maximizing total |cos sim|)
+        pairs = matchpairs(cost_mat, 10); % costUnmatched = 10 > max cost (1) forces complete matching
+        
+        % Sort pairs by template component index 1..cfg.m
+        [~, p_ord]  = sort(pairs(:, 1), 'ascend');
+        perm_s      = pairs(p_ord, 2)';
+        match_order_log(s, :) = perm_s;
+        
+        % Reorder subject eigenvectors & variance fractions, then sign-align to template
+        Xi_matched = Xi_s(:, perm_s);
+        for k = 1:cfg.m
+            if dot(Xi_matched(:, k), Xi_template(:, k)) < 0
+                Xi_matched(:, k) = -Xi_matched(:, k);
+            end
+        end
+        Xi_aligned(:, :, s) = Xi_matched;
+        lam_frac_all(:, s)  = lam_frac_all(perm_s, s);
+        
+        if ~isequal(perm_s, 1:cfg.m)
+            fprintf('  Subj %02d SWAPPED -> matched order: %s\n', s, mat2str(perm_s));
+        else
+            fprintf('  Subj %02d unchanged: %s\n', s, mat2str(perm_s));
+        end
+    end
+    
+    save(fullfile(group_dir, 'spectra.mat'), 'lam_frac_all', 'gap_all', ...
+        'valid_retained_subjs', 'Xi_template', 'match_order_log');
     
     % ------------------------------------------------------------------
     %% FIGURE 2B (DELIVERABLE B): SPATIAL TOPOGRAPHIES (INDEPENDENT BASES)
@@ -999,46 +1043,60 @@ for band_idx = 1:length(bands_to_process)
         true_mean_sim(k) = mean(pair_sims);
     end
 
-    % --- 2. Compute 1,000-Iteration Cross-Subject, Cross-Eigenvector Permutation Test ---
-    % Pool all mismatched eigenvector pairings (k1 ~= k2) across all subject pairs (s1 ~= s2)
-    off_diag_sims = [];
-    for idx1 = 1:n_ret
-        s1 = valid_retained_subjs(idx1);
-        for idx2 = (idx1 + 1):n_ret
-            s2 = valid_retained_subjs(idx2);
-            for k1 = 1:cfg.m
-                for k2 = 1:cfg.m
-                    if k1 ~= k2
-                        v1 = Xi_aligned(:, k1, s1);
-                        v2 = Xi_aligned(:, k2, s2);
-                        off_diag_sims(end+1, 1) = abs(dot(v1, v2)) / (norm(v1) * norm(v2)); 
-                    end
-                end
-            end
-        end
-    end
-
+    % --- 2. Compute 1,000-Iteration Channel-Shuffled + Hungarian-Aligned Permutation Test ---
+    % Applies the exact same group-template + matchpairs alignment to each null iteration
+    % so any optimization boost from Hungarian matching is fully accounted for in the null.
     null_mean_sim = zeros(cfg.m, n_perms);
     p_vals        = zeros(cfg.m, 1);
     thresh_95     = zeros(cfg.m, 1);
-
+    
+    % Pre-extract retained subjects' unaligned bases & trace-normalized covariances
+    Xi_ret_raw = Xi_unaligned(:, :, valid_retained_subjs); % [32 x m x n_ret]
+    C_ret_raw  = C_all_subjs(:, :, valid_retained_subjs);  % [32 x 32 x n_ret]
+    triu_mask  = triu(true(n_ret), 1);                     % Upper triangle (66 unique subject pairs)
+    
     rng(cfg.seed + 999);
     for p_idx = 1:n_perms
+        Xi_null_raw = zeros(cfg.num_ch, cfg.m, n_ret);
+        C_null_sum  = zeros(cfg.num_ch, cfg.num_ch);
+        
+        % (a) Independently permute the 32 channels for each subject (preserves orthonormality)
+        for idx_s = 1:n_ret
+            ch_perm = randperm(cfg.num_ch);
+            Xi_null_raw(:, :, idx_s) = Xi_ret_raw(ch_perm, :, idx_s);
+            C_null_sum = C_null_sum + C_ret_raw(ch_perm, ch_perm, idx_s);
+        end
+        
+        % (b) Build null group covariance template (identical to observed pipeline)
+        C_null_mean = (C_null_sum / n_ret);
+        C_null_mean = (C_null_mean + C_null_mean') / 2; % Enforce exact symmetry
+        [V_null_t, D_null_t] = eig(C_null_mean, 'vector');
+        [~, ord_null_t]      = sort(real(D_null_t), 'descend');
+        Xi_tmpl_null         = real(V_null_t(:, ord_null_t(1:cfg.m)));
+        
+        % (c) Run Hungarian (matchpairs) alignment per subject against the null template
+        Xi_null_matched = zeros(cfg.num_ch, cfg.m, n_ret);
+        for idx_s = 1:n_ret
+            Xi_s_null = Xi_null_raw(:, :, idx_s);
+            cost_null = 1 - abs(Xi_tmpl_null' * Xi_s_null);
+            pairs_n   = matchpairs(cost_null, 10);
+            [~, p_o]  = sort(pairs_n(:, 1), 'ascend');
+            perm_n    = pairs_n(p_o, 2)';
+            Xi_null_matched(:, :, idx_s) = Xi_s_null(:, perm_n);
+        end
+        
+        % (d) Vectorized mean pairwise |cosine similarity| across all 66 subject pairs
         for k = 1:cfg.m
-            % Sample num_pairs (66) cross-subject, cross-eigenvector pairings
-            rand_picks = randi(length(off_diag_sims), num_pairs, 1);
-            null_mean_sim(k, p_idx) = mean(off_diag_sims(rand_picks));
+            Uk = squeeze(Xi_null_matched(:, k, :)); % [32 x n_ret]
+            S_k = abs(Uk' * Uk);                    % [n_ret x n_ret]
+            null_mean_sim(k, p_idx) = mean(S_k(triu_mask));
         end
     end
-
+    
     for k = 1:cfg.m
         p_vals(k)    = (1 + sum(null_mean_sim(k, :) >= true_mean_sim(k))) / (1 + n_perms);
         thresh_95(k) = prctile(null_mean_sim(k, :), 95);
     end
-
-    % Save computed matrix to the band's group folder
-    save(fullfile(group_dir, 'subj_subj_similarity.mat'), 'subj_subj_sim', 'valid_retained_subjs', ...
-        'Xi_aligned', 'true_mean_sim', 'null_mean_sim', 'p_vals', 'thresh_95');
 
     % --- 3. Render Combined Figure with Proportional Spacing ---
     fig_w = 1920; 
@@ -1154,6 +1212,150 @@ for band_idx = 1:length(bands_to_process)
     close(figC_comb);
 
     % ------------------------------------------------------------------
+    %% FIGURES 2D & 2E: FULL m x m CROSS-COMPONENT COSINE SIMILARITY
+    %% (BEFORE vs. AFTER HUNGARIAN MATCHPAIRS ALIGNMENT)
+    % ------------------------------------------------------------------
+    m_grid        = cfg.m;
+    band_disp_2d  = strrep(strrep(band_name, 'BetaAlphaRatio', 'Beta/Alpha Ratio'), 'Raw', 'Broadband Raw');
+    subj_tick_lbls = arrayfun(@(x) sprintf('%d', x), valid_retained_subjs, 'UniformOutput', false);
+    
+    align_stages = { ...
+        'Before_MatchPairs', 'Before Hungarian Alignment', 'Figure_2D_CrossComponent_BeforeMatchPairs', Xi_unaligned; ...
+        'After_MatchPairs',  'After Hungarian Alignment',  'Figure_2E_CrossComponent_AfterMatchPairs',  Xi_aligned};
+    
+    cross_comp_before = nan(n_ret, n_ret, m_grid, m_grid);
+    cross_comp_after  = nan(n_ret, n_ret, m_grid, m_grid);
+    
+    for st_idx = 1:size(align_stages, 1)
+        stage_title = align_stages{st_idx, 2};
+        file_prefix = align_stages{st_idx, 3};
+        Xi_curr     = align_stages{st_idx, 4};
+        
+        cross_comp_sim = nan(n_ret, n_ret, m_grid, m_grid);
+        for k1 = 1:m_grid
+            for k2 = 1:m_grid
+                for idx1 = 1:n_ret
+                    s1 = valid_retained_subjs(idx1);
+                    v1 = Xi_curr(:, k1, s1);
+                    n1 = norm(v1) + eps;
+                    for idx2 = 1:n_ret
+                        s2 = valid_retained_subjs(idx2);
+                        v2 = Xi_curr(:, k2, s2);
+                        cross_comp_sim(idx1, idx2, k1, k2) = abs(dot(v1, v2)) / (n1 * (norm(v2) + eps));
+                    end
+                end
+            end
+        end
+        
+        if st_idx == 1
+            cross_comp_before = cross_comp_sim;
+        else
+            cross_comp_after  = cross_comp_sim;
+        end
+        
+        % Locked canvas dimensions (16.5 x 15.0 in) for both 600 ppi PNG & Vector SVG
+        fig_w_2d = 1650;
+        fig_h_2d = 1500;
+        figCC = figure('Units', 'pixels', 'Position', [50, 30, fig_w_2d, fig_h_2d], ...
+            'Color', 'w', 'Visible', 'off', ...
+            'Name', sprintf('%s (%s)', stage_title, band_disp_2d), ...
+            'PaperUnits', 'inches', 'PaperSize', [16.5, 15.0], ...
+            'PaperPosition', [0, 0, 16.5, 15.0], 'PaperPositionMode', 'manual');
+        
+        left_m  = 0.085;
+        right_m = 0.130;
+        top_m   = 0.085;
+        bot_m   = 0.080;
+        gap_x   = 0.015;
+        gap_y   = 0.016;
+        
+        avail_w = 1.0 - left_m - right_m;
+        avail_h = 1.0 - top_m  - bot_m;
+        
+        tile_px = min(((avail_w - (m_grid - 1) * gap_x) / m_grid) * fig_w_2d, ...
+                      ((avail_h - (m_grid - 1) * gap_y) / m_grid) * fig_h_2d);
+        tile_w  = tile_px / fig_w_2d;
+        tile_h  = tile_px / fig_h_2d;
+        
+        grid_total_w = m_grid * tile_w + (m_grid - 1) * gap_x;
+        grid_total_h = m_grid * tile_h + (m_grid - 1) * gap_y;
+        
+        for k1 = 1:m_grid
+            y_pos = bot_m + (m_grid - k1) * (tile_h + gap_y);
+            for k2 = 1:m_grid
+                x_pos = left_m + (k2 - 1) * (tile_w + gap_x);
+                ax_cc = axes('Parent', figCC, 'Position', [x_pos, y_pos, tile_w, tile_h], 'Color', 'w');
+                
+                imagesc(ax_cc, cross_comp_sim(:, :, k1, k2));
+                colormap(ax_cc, parula(256));
+                clim(ax_cc, [0, 1]);
+                axis(ax_cc, 'square');
+                
+                if k1 == k2, lw_box = 2.4; else, lw_box = 1.0; end
+                set(ax_cc, 'FontSize', 10, 'FontWeight', 'bold', 'LineWidth', lw_box, 'TickDir', 'out');
+                
+                xticks(ax_cc, 1:n_ret);
+                yticks(ax_cc, 1:n_ret);
+                
+                if k1 == 1
+                    title(ax_cc, sprintf('\\xi_%d', k2), 'FontSize', 22, 'FontWeight', 'bold');
+                end
+                if k2 == 1
+                    yticklabels(ax_cc, subj_tick_lbls);
+                    ylabel(ax_cc, sprintf('\\xi_%d', k1), 'FontSize', 22, 'FontWeight', 'bold');
+                else
+                    yticklabels(ax_cc, {});
+                end
+                if k1 == m_grid
+                    xticklabels(ax_cc, subj_tick_lbls);
+                    xtickangle(ax_cc, 90);
+                else
+                    xticklabels(ax_cc, {});
+                end
+            end
+        end
+        
+        ax_ov2d = axes('Parent', figCC, 'Position', [0, 0, 1, 1], 'Visible', 'off', ...
+            'XLim', [0, 1], 'YLim', [0, 1]);
+        text(ax_ov2d, left_m + grid_total_w / 2, 0.968, ...
+            sprintf('Cross-Component |Cosine Sim| — %s (%s)', band_disp_2d, stage_title), ...
+            'HorizontalAlignment', 'center', 'VerticalAlignment', 'middle', ...
+            'FontSize', 23, 'FontWeight', 'bold', 'Color', 'k');
+        text(ax_ov2d, left_m + grid_total_w / 2, 0.022, 'Subject ID (Column Component)', ...
+            'HorizontalAlignment', 'center', 'VerticalAlignment', 'middle', ...
+            'FontSize', 20, 'FontWeight', 'bold', 'Color', 'k');
+        text(ax_ov2d, 0.018, bot_m + grid_total_h / 2, 'Subject ID (Row Component)', ...
+            'Rotation', 90, 'HorizontalAlignment', 'center', 'VerticalAlignment', 'middle', ...
+            'FontSize', 20, 'FontWeight', 'bold', 'Color', 'k');
+        
+        x_cb2d = left_m + grid_total_w + 0.022;
+        w_cb2d = 0.018;
+        ax_cb2d = axes('Parent', figCC, 'Position', [x_cb2d, bot_m, w_cb2d, grid_total_h], 'Visible', 'off');
+        colormap(ax_cb2d, parula(256));
+        clim(ax_cb2d, [0, 1]);
+        cb2d = colorbar(ax_cb2d, 'Position', [x_cb2d, bot_m, w_cb2d, grid_total_h]);
+        cb2d.AxisLocation     = 'out';
+        cb2d.TickDirection    = 'out';
+        cb2d.FontSize         = 16;
+        cb2d.Label.String     = '|Cosine Similarity|';
+        cb2d.Label.FontSize   = 20;
+        cb2d.Label.FontWeight = 'bold';
+        
+        set(figCC, 'Color', 'w', 'InvertHardcopy', 'off');
+        set(figCC, 'PaperUnits', 'inches', 'PaperSize', [16.5, 15.0], ...
+            'PaperPosition', [0, 0, 16.5, 15.0], 'PaperPositionMode', 'manual');
+        
+        save_cc_base = fullfile(group_dir, sprintf('%s_%s', file_prefix, band_name));
+        exportgraphics(figCC, [save_cc_base, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
+        print(figCC, [save_cc_base, '.svg'], '-dsvg', '-vector');
+        fprintf('  -> Exported %s: %s\n', stage_title, [save_cc_base, '.png']);
+        close(figCC);
+    end
+    
+    save(fullfile(group_dir, 'cross_component_similarity.mat'), ...
+        'cross_comp_before', 'cross_comp_after', 'valid_retained_subjs', 'match_order_log', 'm_grid');
+
+    % ------------------------------------------------------------------
     %% 5-DIMENSIONAL SPLIT-HALF RESAMPLING & CONDITION PROJECTIONS
     % ------------------------------------------------------------------
     G_splits     = nan(length(cfg.all_conds), cfg.nRep, num_subjects);
@@ -1203,10 +1405,17 @@ for band_idx = 1:length(bands_to_process)
             [V, D]   = eig(C_A_cent, 'vector');
             [lam, ord] = sort(D, 'descend');
             V = V(:, ord);
-            Xi_rep = V(:, 1:cfg.m); % 5 directions
-            lam_frac_rep = lam(1:cfg.m) / sum(lam);
-            gap_rep = (lam(1:cfg.m-1) - lam(2:cfg.m)) ./ lam(1:cfg.m-1);
+            Xi_rep_raw   = V(:, 1:cfg.m);
+            lam_frac_raw = lam(1:cfg.m) / sum(lam);
+            gap_rep      = (lam(1:cfg.m-1) - lam(2:cfg.m)) ./ lam(1:cfg.m-1);
             
+            % Match split-half eigenvectors to the subject's Hungarian-aligned basis (Xi_stable)
+            pairs_rep      = matchpairs(1 - abs(Xi_stable' * Xi_rep_raw), 10);
+            [~, p_ord_rep] = sort(pairs_rep(:, 1), 'ascend');
+            perm_rep       = pairs_rep(p_ord_rep, 2)';
+            
+            Xi_rep       = Xi_rep_raw(:, perm_rep);
+            lam_frac_rep = lam_frac_raw(perm_rep);
             for k = 1:cfg.m
                 if dot(Xi_rep(:, k), Xi_stable(:, k)) < 0
                     Xi_rep(:, k) = -Xi_rep(:, k);
