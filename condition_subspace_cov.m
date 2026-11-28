@@ -153,11 +153,17 @@ for c = 1:length(cond_names)
         X_alpha_2D = filtfilt(b_alpha, 1, X_2D);
         X_beta_2D  = filtfilt(b_beta,  1, X_2D);
         
+        % Per-trial smoothed Hilbert envelope Beta/Alpha ratio (time = dim 1)
+        ratio_2D = local_compute_trial_ratio_2d(X_alpha_2D, X_beta_2D, smooth_win);
+        
+        % Restore NaN mask after filtering / Hilbert transform
         X_alpha_2D(nan_mask) = NaN;
         X_beta_2D(nan_mask)  = NaN;
+        ratio_2D(nan_mask)   = NaN;
         
-        data_all_conds.Alpha.(c_name){s} = permute(reshape(X_alpha_2D, nt, nc, ntr), [2, 1, 3]);
-        data_all_conds.Beta.(c_name){s}  = permute(reshape(X_beta_2D, nt, nc, ntr), [2, 1, 3]);
+        data_all_conds.Alpha.(c_name){s}          = permute(reshape(X_alpha_2D, nt, nc, ntr), [2, 1, 3]);
+        data_all_conds.Beta.(c_name){s}           = permute(reshape(X_beta_2D,  nt, nc, ntr), [2, 1, 3]);
+        data_all_conds.BetaAlphaRatio.(c_name){s} = permute(reshape(ratio_2D,   nt, nc, ntr), [2, 1, 3]);
     end
 end
 disp('Zero-phase Alpha and Beta filtering complete (Beta/Alpha Ratio will be computed from trial-averaged ERPs).');
@@ -440,9 +446,9 @@ for s = all_target_subjs
         if isfield(data_all_conds.Beta, c_name)
             data_all_conds.Beta.(c_name){s}(:, :, bad_trials) = NaN;
         end
-        % if isfield(data_all_conds.BetaAlphaRatio, c_name)
-        %     data_all_conds.BetaAlphaRatio.(c_name){s}(:, :, bad_trials) = NaN;
-        % end
+        if isfield(data_all_conds.BetaAlphaRatio, c_name)
+            data_all_conds.BetaAlphaRatio.(c_name){s}(:, :, bad_trials) = NaN;
+        end
         
         screening_stats(s).(c_name).bad_trials      = bad_trials;
         screening_stats(s).(c_name).trial_max_amp   = a_32;
@@ -834,13 +840,15 @@ writetable(T_dim_summary, fullfile(output_path, 'Intrinsic_Dimensionality_MP_MAP
 
 for band_idx = 1:length(bands_to_process)
     band_name = bands_to_process{band_idx};
-    is_evoked_ratio = strcmp(band_name, 'BetaAlphaRatio');
+    % is_evoked_ratio = strcmp(band_name, 'BetaAlphaRatio');
     
-    if is_evoked_ratio
-        current_data = data_all_conds.Alpha; % Used only to check condition fields & valid trial indices
-    else
-        current_data = data_all_conds.(band_name);
-    end
+    % if is_evoked_ratio
+    %     current_data = data_all_conds.Alpha; % Used only to check condition fields & valid trial indices
+    % else
+    %     current_data = data_all_conds.(band_name);
+    % end
+    is_evoked_ratio = false; % BetaAlphaRatio is now pre-computed per trial and averaged across trials
+    current_data    = data_all_conds.(band_name);
     num_subjects = length(current_data.(cfg.ref_cond));
     
     for dest = dest_list
@@ -2510,6 +2518,21 @@ function q_vec = local_bh_fdr_vec(p_vec)
     end
     q_vec = ones(size(p_vec));
     q_vec(sort_idx) = min(1, q_sort);
+end
+
+function ratio_2D = local_compute_trial_ratio_2d(X_alpha_2D, X_beta_2D, smooth_win)
+    % Computes the per-trial smoothed Hilbert envelope ratio Beta/Alpha.
+    % Inputs: X_alpha_2D, X_beta_2D of size [nt x (nc * ntr)] (finite doubles).
+    env_a = abs(hilbert(double(X_alpha_2D)));
+    env_b = abs(hilbert(double(X_beta_2D)));
+    
+    % Zero-phase moving-average smoothing along time (dim 1)
+    env_a_sm = movmean(env_a, smooth_win, 1, 'omitnan');
+    env_b_sm = movmean(env_b, smooth_win, 1, 'omitnan');
+    
+    % Stronger floor (1e-3 of median) prevents single-trial alpha dips from creating huge ratio spikes
+    denom_floor = max(eps, 1e-3 * median(env_a_sm(:), 'omitnan'));
+    ratio_2D    = env_b_sm ./ (env_a_sm + denom_floor);
 end
 %% =========================================================================
 %% FIGURE 1C: MULTI-CHANNEL STACKED ERPs (1x5 LAYOUT, [-0.6, 1.0 s] WINDOW)
