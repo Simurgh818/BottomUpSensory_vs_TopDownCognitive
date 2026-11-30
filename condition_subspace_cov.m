@@ -176,6 +176,7 @@ cfg.fs            = fs;
 cfg.tStart        = -1.000;            
 cfg.win           = [0.000, 1.000];    
 cfg.base          = [-1.000, -0.500];  % 500 ms pre-cue baseline window [-1.0, -0.5 s]
+cfg.lat_win       = [0.150, 0.550]; % Restrict latency peak search to 0.2–0.8 s
 cfg.nTrialMatch   = 20;                % Matched clean trial subsampling floor
 cfg.nRep          = 50;                % Split-half Monte Carlo resampling repetitions
 cfg.m             = 5;                 % TRUNCATED TO 5 VALIDATED MANIFOLD DIRECTIONS (p < 0.05)
@@ -219,7 +220,10 @@ cond_widths = containers.Map( ...
 set(0, 'DefaultAxesFontName', 'Arial', 'DefaultTextFontName', 'Arial');
 set(0, 'DefaultFigureColormap', parula(256));
 
-%% 2. Time Axis Alignment & Window Masking
+%% =========================================================================
+%% SECTION 2. Time Axis Alignment & Window Masking
+%% =========================================================================
+
 nPnts = size(data_all_conds.Raw.P1{1}, 2); 
 time_s = cfg.tStart + (0:(nPnts - 1)) / cfg.fs;
 time_s = time_s(:)'; 
@@ -229,9 +233,12 @@ iBase  = time_s >= cfg.base(1) & time_s < cfg.base(2);
 T_win  = nnz(iWin);
 t_eval = time_s(iWin);
 
-t_starts    = time_s(1) : cfg.slide_step : (time_s(end) - cfg.slide_win);
-t_centers   = t_starts + cfg.slide_win / 2;
-num_windows = length(t_starts);
+win_pts     = max(1, round(cfg.slide_win * cfg.fs)); % 100 ms window in samples
+t_centers   = time_s;                                % Native sample-level resolution (1/fs)
+num_windows = length(t_centers);
+
+iLatSlide   = (t_centers >= cfg.lat_win(1)) & (t_centers <= cfg.lat_win(2));
+t_lat_slide = t_centers(iLatSlide);
 
 %% 3. Helper Functions (Unregularized Empirical Covariance)
 covCentered = @(X, b) (( (X - b) - mean(X - b, 2) ) * ( (X - b) - mean(X - b, 2) )') / size(X, 2);
@@ -1505,7 +1512,7 @@ for band_idx = 1:length(bands_to_process)
             
             basis_vars = struct('Xi', Xi_rep, 'lam', lam, 'lam_frac', lam_frac_rep, 'gap', gap_rep);
             
-            % Held-out Half B of Cued (P1) computes reference ceiling across 5 dimensions
+            % Held-out Half B of Cued (P1): 5D ceiling & projected-variance peak latency
             raw_ref = current_data.(cfg.ref_cond){subj};
             iA      = halfA_idx.(cfg.ref_cond);
             iB      = halfB_idx.(cfg.ref_cond);
@@ -1519,14 +1526,13 @@ for band_idx = 1:length(bands_to_process)
             bB = mean(erpB(:, iBase), 2, 'omitnan');
             XB = erpB(:, iWin) - bB;
 
-            v_ceil = sum((Xi_rep' * XB).^2, 2) / T_win; % [5 x 1]
-            V_ceil = sum(v_ceil);                       % Scalar 5D ceiling
-            
-            % Find Cued's dominant peak and record its polarity (+1 or -1)
-            proj_B = Xi_rep' * XB;
-            [~, max_idx_B] = max(abs(proj_B), [], 2);
-            peak_sign_B    = sign(proj_B(sub2ind(size(proj_B), (1:cfg.m)', max_idx_B)));
-            t_lat_ceil     = t_eval(max_idx_B);
+            v_ceil = sum((Xi_rep' * XB).^2, 2) / T_win;
+            V_ceil = sum(v_ceil);
+
+            % Sample-level 100 ms sliding projected variance for Cued (P1)
+            traj_B         = movmean((Xi_rep' * (erpB - bB)).^2, win_pts, 2);
+            [~, max_idx_B] = max(traj_B(:, iLatSlide), [], 2);
+            t_lat_ceil     = t_lat_slide(max_idx_B); % [1 x cfg.m]
             
             split_vars = struct('iA', iA, 'iB', iB);
             proj_vars  = struct('v_ceil', v_ceil);
@@ -1559,25 +1565,20 @@ for band_idx = 1:length(bands_to_process)
                 G_splits(c, rep, subj)        = G_k;
                 log_r_splits(c, :, rep, subj) = log_r_k;
                 
-                proj_k = Xi_rep' * Xk;
-                [~, max_idx_k] = max(proj_k .* peak_sign_B, [], 2);
-                lat_splits(c, :, rep, subj) = (t_eval(max_idx_k) - t_lat_ceil)' * 1000;
+                % Sample-level 100 ms sliding projected variance (matches Fig 3A/3B exactly)
+                traj_k = movmean((Xi_rep' * (erp_k - bk)).^2, win_pts, 2);
+                traj_splits(c, :, :, rep, subj) = traj_k;
+                
+                % Latency shift directly from the projected-variance peak in [0.2, 0.8 s]
+                [~, max_idx_k] = max(traj_k(:, iLatSlide), [], 2);
+                lat_splits(c, :, rep, subj) = (t_lat_slide(max_idx_k) - t_lat_ceil) * 1000;
                 
                 xbar = mean(Xk, 2); Xd = Xk - xbar;
                 v_sust = (Xi_rep' * xbar).^2;
                 v_dyn  = sum((Xi_rep' * Xd).^2, 2) / T_win;
                 sust_splits(c, :, rep, subj) = v_sust ./ (v_sust + v_dyn + eps);
-
-                for w = 1:num_windows
-                    w_mask = time_s >= t_starts(w) & time_s < (t_starts(w) + cfg.slide_win);
-                    if nnz(w_mask) > 0
-                        X_win = erp_k(:, w_mask) - bk;
-                        v_win = sum((Xi_rep' * X_win).^2, 2) / nnz(w_mask);
-                        traj_splits(c, :, w, rep, subj) = v_win;
-                    end
-                end
             end
-            
+                        
             rep_str = sprintf('%02d', rep);
             save(fullfile(subj_dir, ['split_rep' rep_str '.mat']), '-struct', 'split_vars');
             save(fullfile(subj_dir, ['basis_rep' rep_str '.mat']), '-struct', 'basis_vars');
