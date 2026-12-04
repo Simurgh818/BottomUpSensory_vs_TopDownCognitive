@@ -27,7 +27,7 @@ end
 
 conditions = {'BLA','BLT','P1','P2','P3'};
 num_ch = 32;
-fs = []; 
+fs = [];
 time_ms_eeg = [];
 save_trial_cleaned_sets = true;
 
@@ -62,43 +62,43 @@ end
 for c_idx = 1:length(conditions)
     cond_name = conditions{c_idx};
     in_dir = fullfile(input_path, cond_name);
-    
+
     set_files = dir(fullfile(in_dir, '*.set'));
     names_sorted = sort(cellstr({set_files.name})');
     num_subjs_cond = length(names_sorted);
-    
+
     if isempty(names_sorted)
         fprintf('No .set files for %s — skipping\n', cond_name);
         continue;
     end
-    
+
     for s = 1:num_subjs_cond
         file_to_load = names_sorted{s};
-        
+
         fprintf('Loading RAW Subj %d/%d (%s) for condition: %s\n', ...
             s, num_subjs_cond, file_to_load, cond_name);
-        
+
         EEG = pop_loadset('filename', file_to_load, 'filepath', in_dir);
-        
+
         if save_trial_cleaned_sets && ismember(cond_name, {'P1', 'P2', 'P3'})
             EEG_templates.(cond_name){s} = EEG;
             EEG_templates.(cond_name){s}.filename_orig = file_to_load;
         end
-        
+
         if isempty(fs), fs = EEG.srate; end
         if isempty(time_ms_eeg)
-            time_ms_eeg = linspace(0, 3.5, size(EEG.data, 2)); 
+            time_ms_eeg = linspace(0, 3.5, size(EEG.data, 2));
         end
-        
+
         if ismember(cond_name, {'BLA', 'BLT', 'P1'})
             epoch_trials = 1:2:EEG.trials; % 60 trials for P1, BLA, BLT
             data_all_conds.Raw.(cond_name){s} = double(EEG.data(:, :, epoch_trials));
-            
+
         elseif strcmp(cond_name, 'P2')
             data_all_conds.Raw.P2{s}      = double(EEG.data(:, :, 1:2:EEG.trials));
             data_all_conds.Raw.P2_500{s}  = double(EEG.data(:, :, epoch_trials_p2_500));
             data_all_conds.Raw.P2_2000{s} = double(EEG.data(:, :, epoch_trials_p2_2000));
-            
+
         elseif strcmp(cond_name, 'P3')
             data_all_conds.Raw.P3{s}         = double(EEG.data(:, :, 1:2:EEG.trials));
             data_all_conds.Raw.P3_500{s}     = double(EEG.data(:, :, epoch_trials_p3_500));
@@ -117,7 +117,7 @@ if isfield(EEG, 'srate') && ~isempty(EEG.srate) && isscalar(EEG.srate) && EEG.sr
 elseif exist('time_s', 'var') && length(time_s) > 1
     fs = round(1 / (time_s(2) - time_s(1)));
 else
-    fs = 512; 
+    fs = 512;
 end
 
 fn = fs / 2;
@@ -142,25 +142,25 @@ for c = 1:length(cond_names)
     for s = 1:length(data_all_conds.Raw.(c_name))
         raw_data = data_all_conds.Raw.(c_name){s};
         if isempty(raw_data), continue; end
-        
+
         [nc, nt, ntr] = size(raw_data);
-        
+
         X_perm   = permute(raw_data, [2, 1, 3]);
         X_2D     = double(reshape(X_perm, nt, nc * ntr));
         nan_mask = isnan(X_2D);
         X_2D(nan_mask) = 0; % Prevent filtfilt from propagating NaNs across entire trials
-        
+
         X_alpha_2D = filtfilt(b_alpha, 1, X_2D);
         X_beta_2D  = filtfilt(b_beta,  1, X_2D);
-        
+
         % Per-trial smoothed Hilbert envelope Beta/Alpha ratio (time = dim 1)
         ratio_2D = local_compute_trial_ratio_2d(X_alpha_2D, X_beta_2D, smooth_win);
-        
+
         % Restore NaN mask after filtering / Hilbert transform
         X_alpha_2D(nan_mask) = NaN;
         X_beta_2D(nan_mask)  = NaN;
         ratio_2D(nan_mask)   = NaN;
-        
+
         data_all_conds.Alpha.(c_name){s}          = permute(reshape(X_alpha_2D, nt, nc, ntr), [2, 1, 3]);
         data_all_conds.Beta.(c_name){s}           = permute(reshape(X_beta_2D,  nt, nc, ntr), [2, 1, 3]);
         data_all_conds.BetaAlphaRatio.(c_name){s} = permute(reshape(ratio_2D,   nt, nc, ntr), [2, 1, 3]);
@@ -172,9 +172,9 @@ disp('Zero-phase Alpha and Beta filtering complete (Beta/Alpha Ratio will be com
 %% =========================================================================
 cfg = struct();
 cfg.num_ch        = 32;
-cfg.fs            = fs;                
-cfg.tStart        = -1.000;            
-cfg.win           = [0.000, 1.000];    
+cfg.fs            = fs;
+cfg.tStart        = -1.000;
+cfg.win           = [0.000, 1.000];
 cfg.base          = [-1.000, -0.500];  % 500 ms pre-cue baseline window [-1.0, -0.5 s]
 cfg.lat_win       = [0.150, 0.550]; % Restrict latency peak search to 0.2–0.8 s
 cfg.nTrialMatch   = 20;                % Matched clean trial subsampling floor
@@ -200,12 +200,12 @@ clean_name = @(c) strrep(strrep(strrep(strrep(strrep(strrep(strrep(c, ...
 cond_colors = containers.Map( ...
     {'P1', 'P2_500', 'P3_500', 'P2_2000', 'P3_missing', 'BLA', 'BLT'}, ...
     {[0.00 0.00 0.00], ... % Cued (P1): Black
-     [0.85 0.33 0.10], ... % Unpred. 500 (P2-500): Orange
-     [0.13 0.60 0.27], ... % Rand. 500 (P3-500): Green
-     [0.88 0.65 0.00], ... % Unpred. 2000 (P2-2000): Golden
-     [0.00 0.45 0.74], ... % Rand. Null (P3-null): Blue
-     [0.35 0.35 0.35], ... % Baseline Auditory (BLA): Dark Gray
-     [0.55 0.35 0.65]});   % Baseline Tactile (BLT): Purple
+    [0.85 0.33 0.10], ... % Unpred. 500 (P2-500): Orange
+    [0.13 0.60 0.27], ... % Rand. 500 (P3-500): Green
+    [0.88 0.65 0.00], ... % Unpred. 2000 (P2-2000): Golden
+    [0.00 0.45 0.74], ... % Rand. Null (P3-null): Blue
+    [0.35 0.35 0.35], ... % Baseline Auditory (BLA): Dark Gray
+    [0.55 0.35 0.65]});   % Baseline Tactile (BLT): Purple
 
 % All lines solid without patterns
 cond_styles = containers.Map( ...
@@ -224,9 +224,9 @@ set(0, 'DefaultFigureColormap', parula(256));
 %% SECTION 2. Time Axis Alignment & Window Masking
 %% =========================================================================
 
-nPnts = size(data_all_conds.Raw.P1{1}, 2); 
+nPnts = size(data_all_conds.Raw.P1{1}, 2);
 time_s = cfg.tStart + (0:(nPnts - 1)) / cfg.fs;
-time_s = time_s(:)'; 
+time_s = time_s(:)';
 
 iWin   = time_s >= cfg.win(1)  & time_s < cfg.win(2);
 iBase  = time_s >= cfg.base(1) & time_s < cfg.base(2);
@@ -264,16 +264,16 @@ if exist('EEG', 'var') && isfield(EEG, 'chanlocs') && ~isempty(EEG.chanlocs)
     if ~isempty(m_f3), chan_f3 = m_f3; end
     if ~isempty(m_t7), chan_t7 = m_t7; end
     if ~isempty(m_t8), chan_t8 = m_t8; end
-    
+
     ocular_mask = ismember(upper(all_labels), {'FP1', 'FP2', 'FPZ', 'AF3', 'AF4', 'F7', 'F8'});
     if any(~ocular_mask), non_ocular_chans = find(~ocular_mask); end
 end
-chan_idx  = chan_c3; 
+chan_idx  = chan_c3;
 core_roi  = unique([chan_c3, chan_c4, chan_f3, chan_t7, chan_t8], 'stable');
 
 fprintf('\nExecuting Screening on {{C3, C4, F3, T7, T8} + Non-Ocular 85th Prctile} (35:50 uV + PASER 6ms Derivative)...\n');
 
-iErpWin   = time_s >= -0.200 & time_s <= 0.800; 
+iErpWin   = time_s >= -0.200 & time_s <= 0.800;
 iCritWin  = time_s >= -0.500 & time_s <= 1.000; % Active task window [-0.5, 1.0 s]
 iFullWin  = time_s >= -0.500 & time_s <= 2.400; % Full epoch [-0.5, 2.4 s]
 iZeroZone = time_s >= -0.200 & time_s <= 0.200;
@@ -302,38 +302,38 @@ for s = all_target_subjs
         c_name = cond_keys_screen{c};
         X_raw = data_all_conds.Raw.(c_name){s};
         [~, ~, nTr] = size(X_raw);
-        
+
         X_bc_all       = zeros(size(X_raw));
         trial_drift_32 = zeros(nTr, 1);
         trial_peak_32  = zeros(nTr, 1);
         trial_deriv_32 = zeros(nTr, 1);
-        
+
         for tr = 1:nTr
             epoch = X_raw(:, :, tr);
             epoch_bc = epoch - mean(epoch(:, iBase), 2);
             X_bc_all(:, :, tr) = epoch_bc;
-            
+
             % 1. Smoothed slow drift (100 ms movmean)
             ch_smooth_crit = max(abs(movmean(epoch_bc(:, iCritWin), smooth_pts, 2)), [], 2);
             crit_drift     = max(max(ch_smooth_crit(core_roi)), prctile(ch_smooth_crit(non_ocular_chans), 85));
-            
+
             ch_smooth_full = max(abs(movmean(epoch_bc(:, iFullWin), smooth_pts, 2)), [], 2);
             late_med_drift = 0.75 * max(max(ch_smooth_full(core_roi)), prctile(ch_smooth_full(non_ocular_chans), 85));
             trial_drift_32(tr) = max(crit_drift, late_med_drift);
-            
+
             % 2. Peak amplitude (100 uV active / 200 uV full-epoch C.R.A.P.)
             ch_peak_crit = max(abs(epoch_bc(:, iCritWin)), [], 2);
             ch_peak_full = max(abs(epoch_bc(:, iFullWin)), [], 2);
             crit_peak    = max(max(ch_peak_crit(core_roi)), prctile(ch_peak_crit(non_ocular_chans), 85));
-            crap_peak    = 0.5 * max(ch_peak_full(ext_roi)); 
+            crap_peak    = 0.5 * max(ch_peak_full(ext_roi));
             trial_peak_32(tr) = max(crit_peak, crap_peak);
-            
+
             % 3. PASER Step 2.2: Fast 6 ms derivative |V(t + 6ms) - V(t)|
             E_crit        = epoch_bc(:, iCritWin);
             ch_deriv_crit = max(abs(E_crit(:, (1+deriv_pts):end) - E_crit(:, 1:(end-deriv_pts))), [], 2);
             trial_deriv_32(tr) = max(max(ch_deriv_crit(core_roi)), prctile(ch_deriv_crit(non_ocular_chans), 85));
         end
-        
+
         precomp(s).(c_name).X_bc_all       = X_bc_all;
         precomp(s).(c_name).trial_drift_32 = trial_drift_32;
         precomp(s).(c_name).trial_peak_32  = trial_peak_32;
@@ -370,43 +370,43 @@ for s = all_target_subjs
         a_32     = precomp(s).(c_name).trial_peak_32;
         v_32     = precomp(s).(c_name).trial_deriv_32;
         nTr      = length(d_32);
-        
+
         if nTr >= 50
-            min_keep = min_keep_60; 
+            min_keep = min_keep_60;
         else
-            min_keep = min_keep_30; 
+            min_keep = min_keep_30;
         end
-        
+
         best_cost  = inf;
         best_drift = max(drift_grid);
         best_mad   = min(mad_grid);
-        
+
         for id = 1:length(drift_grid)
             d_lim = drift_grid(id);
             for im = 1:length(mad_grid)
                 m_val = mad_grid(im);
-                
+
                 rob_d = median(d_32) + m_val * mad(d_32, 1);
                 rob_a = median(a_32) + m_val * mad(a_32, 1);
                 rob_v = median(v_32) + max(paser_mad_floor, m_val) * mad(v_32, 1);
-                
+
                 bad_cand = (a_32 > sat_thresh_uV)   | (a_32 > rob_a) | ...
-                           (d_32 > d_lim)           | (d_32 > rob_d) | ...
-                           (v_32 > deriv_thresh_uV) | (v_32 > rob_v);
-                       
+                    (d_32 > d_lim)           | (d_32 > rob_d) | ...
+                    (v_32 > deriv_thresh_uV) | (v_32 > rob_v);
+
                 if sum(~bad_cand) < min_keep
                     continue;
                 end
-                
+
                 erp_32_cand = mean(X_bc_all(:, :, ~bad_cand), 3, 'omitnan');
-                
+
                 err_pre  = mean(abs(mean(erp_32_cand(core_roi, iPreStim), 2)));
                 err_zero = mean(abs(mean(erp_32_cand(core_roi, iZeroZone), 2)));
                 err_full = median(abs(mean(erp_32_cand(:, iCritWin), 2)));
                 rej_penalty = 0.15 * sum(bad_cand);
-                
+
                 cost_val = 1.2 * err_pre + 1.0 * err_zero + 0.5 * err_full + rej_penalty;
-                       
+
                 if cost_val < best_cost
                     best_cost  = cost_val;
                     best_drift = d_lim;
@@ -414,39 +414,39 @@ for s = all_target_subjs
                 end
             end
         end
-        
+
         drift_thresh_uV = best_drift;
         mad_mult        = best_mad;
-        
+
         mad_ratio_32  = (d_32 - median(d_32)) ./ (mad(d_32, 1) + eps);
         rob_sat_lim   = median(a_32) + mad_mult * mad(a_32, 1);
         rob_drift_lim = median(d_32) + mad_mult * mad(d_32, 1);
         rob_deriv_lim = median(v_32) + max(paser_mad_floor, mad_mult) * mad(v_32, 1);
-        
+
         is_saturated = (a_32 > sat_thresh_uV)    | (a_32 > rob_sat_lim);
         is_drifting  = (d_32 > drift_thresh_uV)  | (d_32 > rob_drift_lim);
         is_fast_step = (v_32 > deriv_thresh_uV)  | (v_32 > rob_deriv_lim);
         bad_trials   = is_saturated | is_drifting | is_fast_step;
-        
+
         was_capped = false;
         if isinf(best_cost) || sum(~bad_trials) < min_keep
             was_capped = true;
             if ismember(c_name, {'P1', 'P2_500', 'P3_500', 'P2_2000', 'P3_missing', 'BLA'})
                 subj_excluded_2_3(s) = true;
             end
-            
+
             artifact_score = (d_32 / (median(d_32) + eps)) + ...
-                             (a_32 / (median(a_32) + eps)) + ...
-                             (v_32 / (median(v_32) + eps));
+                (a_32 / (median(a_32) + eps)) + ...
+                (v_32 / (median(v_32) + eps));
             [~, ord_clean] = sort(artifact_score, 'ascend');
             bad_trials = true(nTr, 1);
             bad_trials(ord_clean(1:min_keep)) = false;
         end
-        
+
         X_clean = X_bc_all;
         X_clean(:, :, bad_trials) = NaN;
         data_all_conds.Raw.(c_name){s} = X_clean;
-        
+
         if isfield(data_all_conds.Alpha, c_name)
             data_all_conds.Alpha.(c_name){s}(:, :, bad_trials) = NaN;
         end
@@ -456,7 +456,7 @@ for s = all_target_subjs
         if isfield(data_all_conds.BetaAlphaRatio, c_name)
             data_all_conds.BetaAlphaRatio.(c_name){s}(:, :, bad_trials) = NaN;
         end
-        
+
         screening_stats(s).(c_name).bad_trials      = bad_trials;
         screening_stats(s).(c_name).trial_max_amp   = a_32;
         screening_stats(s).(c_name).trial_drift_32  = d_32;
@@ -466,14 +466,14 @@ for s = all_target_subjs
         screening_stats(s).(c_name).X_after         = X_clean;
         screening_stats(s).(c_name).drift_thresh_uV = drift_thresh_uV;
         screening_stats(s).(c_name).mad_mult        = mad_mult;
-        
+
         rej_idx_list = find(bad_trials)';
         if isempty(rej_idx_list)
             rej_str = 'None';
         else
             rej_str = strjoin(arrayfun(@num2str, rej_idx_list, 'UniformOutput', false), ', ');
         end
-        
+
         tbl_Subj(end+1, 1)           = s;
         tbl_Cond{end+1, 1}           = c_name;
         tbl_TotalTr(end+1, 1)        = nTr;
@@ -490,12 +490,12 @@ for s = all_target_subjs
         tbl_Subj_Excluded(end+1, 1)  = false;
         tbl_Outlier_Trials{end+1, 1} = rej_str;
     end
-    
+
     if subj_excluded_2_3(s)
         tbl_Subj_Excluded(tbl_Subj == s) = true;
         fprintf('  >>> WARNING: Subject %02d FAILED the >=80%% clean trial retention rule and will be EXCLUDED from group analyses.\n', s);
     end
-    
+
     if save_trial_cleaned_sets
         EEG_p1 = EEG_templates.P1{s};
         EEG_p1.data(:, :, 1:2:EEG_p1.trials) = single(data_all_conds.Raw.P1{s});
@@ -503,7 +503,7 @@ for s = all_target_subjs
         if ~exist(out_p1, 'dir'), mkdir(out_p1); end
         EEG_p1.icaact = []; EEG_p1 = eeg_checkset(EEG_p1);
         pop_saveset(EEG_p1, 'filename', EEG_p1.filename_orig, 'filepath', out_p1);
-        
+
         EEG_p2 = EEG_templates.P2{s};
         EEG_p2.data(:, :, epoch_trials_p2_500)  = single(data_all_conds.Raw.P2_500{s});
         EEG_p2.data(:, :, epoch_trials_p2_2000) = single(data_all_conds.Raw.P2_2000{s});
@@ -511,7 +511,7 @@ for s = all_target_subjs
         if ~exist(out_p2, 'dir'), mkdir(out_p2); end
         EEG_p2.icaact = []; EEG_p2 = eeg_checkset(EEG_p2);
         pop_saveset(EEG_p2, 'filename', EEG_p2.filename_orig, 'filepath', out_p2);
-        
+
         EEG_p3 = EEG_templates.P3{s};
         EEG_p3.data(:, :, epoch_trials_p3_500) = single(data_all_conds.Raw.P3_500{s});
         EEG_p3.data(:, :, epoch_trials_p3_mis) = single(data_all_conds.Raw.P3_missing{s});
@@ -569,16 +569,16 @@ for s = all_target_subjs
     mad_500      = screening_stats(s).P3_500.mad_mult;
     d_thresh_mis = screening_stats(s).P3_missing.drift_thresh_uV;
     mad_mis      = screening_stats(s).P3_missing.mad_mult;
-    
+
     fig_verify = figure('Position', [50, 50, 1700, 950], 'Visible', 'off', 'Color', 'w', ...
         'Name', sprintf('Subject %d Trial Screening & ERP Cleanup', s));
-    
+
     t_verify = tiledlayout(2, 3, 'TileSpacing', 'compact', 'Padding', 'normal');
-    
+
     erp_p1_clean = squeeze(mean(data_all_conds.Raw.P1{s}(chan_idx, :, :), 3, 'omitnan'));
     erp_500_bef  = squeeze(mean(screening_stats(s).P3_500.X_before(chan_idx, :, :), 3, 'omitnan'));
     erp_500_aft  = squeeze(mean(data_all_conds.Raw.P3_500{s}(chan_idx, :, :), 3, 'omitnan'));
-    
+
     erp_mis_bef  = squeeze(mean(screening_stats(s).P3_missing.X_before(chan_idx, :, :), 3, 'omitnan'));
     erp_mis_aft  = squeeze(mean(data_all_conds.Raw.P3_missing{s}(chan_idx, :, :), 3, 'omitnan'));
 
@@ -591,25 +591,25 @@ for s = all_target_subjs
     col1_max    = max([drift_v_500(:); sat_v_500(:); deriv_v_500(:); drift_v_mis(:); sat_v_mis(:); deriv_v_mis(:); sat_thresh_uV]);
     if isempty(col1_max) || isnan(col1_max) || col1_max <= 0, col1_max = 100; end
     ylim_col1   = [0, col1_max * 1.05];
-    
+
     X_bef_500 = screening_stats(s).P3_500.X_before;
     X_bef_mis = screening_stats(s).P3_missing.X_before;
     tr_500_bc = squeeze(X_bef_500(chan_idx, :, :));
     tr_mis_bc = squeeze(X_bef_mis(chan_idx, :, :));
-    
+
     col2_bound = max(abs([tr_500_bc(:); tr_mis_bc(:)]));
     if isempty(col2_bound) || isnan(col2_bound) || col2_bound <= 0, col2_bound = 100; end
     ylim_col2  = [-col2_bound * 1.05, col2_bound * 1.05];
-    
+
     v_p1 = erp_p1_clean(iErpWin);
     v_5b = erp_500_bef(iErpWin);
     v_5a = erp_500_aft(iErpWin);
     v_mb = erp_mis_bef(iErpWin);
     v_ma = erp_mis_aft(iErpWin);
-    
+
     all_erps = [v_p1(:); v_5b(:); v_5a(:); v_mb(:); v_ma(:)];
     all_erps = all_erps(~isnan(all_erps));
-    
+
     if isempty(all_erps)
         ylim_col3 = [-5, 5];
     else
@@ -627,7 +627,7 @@ for s = all_target_subjs
     nexttile(t_verify, 1); hold on; set(gca, 'FontSize', 14);
     bad_tr_500 = screening_stats(s).P3_500.bad_trials;
     tr_idx_500 = 1:length(bad_tr_500);
-    
+
     plot(tr_idx_500, drift_v_500, 'b-o', 'LineWidth', 1.5, 'DisplayName', '|ROI+Scalp Drift| (\muV)');
     plot(tr_idx_500, sat_v_500, 'k-s', 'LineWidth', 1.5, 'DisplayName', '|ROI+Scalp Peak| (\muV)');
     plot(tr_idx_500, deriv_v_500, 'g-^', 'Color', [0.15 0.65 0.25], 'LineWidth', 1.4, 'DisplayName', '|6ms Step Deriv| (\muV)');
@@ -640,7 +640,7 @@ for s = all_target_subjs
     xlabel('Trial Index (Rand 500)'); ylabel('|Amplitude / Drift| (\muV)');
     title(sprintf('Rand 500 Screening (Rej: %d/%d)', sum(bad_tr_500), length(bad_tr_500)), 'FontSize', 16, 'FontWeight', 'bold');
     legend('Location', 'best'); grid on; ylim(ylim_col1);
-    
+
     nexttile(t_verify, 2); hold on; set(gca, 'FontSize', 14);
     for tr = 1:size(X_bef_500, 3)
         trace_c3 = tr_500_bc(:, tr);
@@ -660,7 +660,7 @@ for s = all_target_subjs
     xlabel('Time (s)'); ylabel('C3 Voltage (\muV)');
     title(sprintf('Rand 500 Traces (\\pm%g \\muV Bounds, %.2f MAD)', d_thresh_500, mad_500), 'FontSize', 16, 'FontWeight', 'bold');
     legend('Location', 'best'); grid on;
-    
+
     nexttile(t_verify, 3); hold on; set(gca, 'FontSize', 14);
     xline(0, 'k--', 'LineWidth', 1.5, 'HandleVisibility', 'off');
     yline(0, 'k:', 'HandleVisibility', 'off');
@@ -676,7 +676,7 @@ for s = all_target_subjs
     nexttile(t_verify, 4); hold on; set(gca, 'FontSize', 14);
     bad_tr_mis = screening_stats(s).P3_missing.bad_trials;
     tr_idx_mis = 1:length(bad_tr_mis);
-    
+
     plot(tr_idx_mis, drift_v_mis, 'b-o', 'LineWidth', 1.5, 'DisplayName', '|ROI+Scalp Drift| (\muV)');
     plot(tr_idx_mis, sat_v_mis, 'k-s', 'LineWidth', 1.5, 'DisplayName', '|ROI+Scalp Peak| (\muV)');
     plot(tr_idx_mis, deriv_v_mis, 'g-^', 'Color', [0.15 0.65 0.25], 'LineWidth', 1.4, 'DisplayName', '|6ms Step Deriv| (\muV)');
@@ -689,7 +689,7 @@ for s = all_target_subjs
     xlabel('Trial Index (Rand Null)'); ylabel('|Amplitude / Drift| (\muV)');
     title(sprintf('Rand Null Screening (Rej: %d/%d)', sum(bad_tr_mis), length(bad_tr_mis)), 'FontSize', 16, 'FontWeight', 'bold');
     legend('Location', 'best'); grid on; ylim(ylim_col1);
-    
+
     nexttile(t_verify, 5); hold on; set(gca, 'FontSize', 14);
     for tr = 1:size(X_bef_mis, 3)
         trace_c3 = tr_mis_bc(:, tr);
@@ -709,7 +709,7 @@ for s = all_target_subjs
     xlabel('Time (s)'); ylabel('C3 Voltage (\muV)');
     title(sprintf('Rand Null Traces (\\pm%g \\muV Bounds, %.2f MAD)', d_thresh_mis, mad_mis), 'FontSize', 16, 'FontWeight', 'bold');
     legend('Location', 'best'); grid on;
-    
+
     nexttile(t_verify, 6); hold on; set(gca, 'FontSize', 14);
     xline(0, 'k--', 'LineWidth', 1.5, 'HandleVisibility', 'off');
     yline(0, 'k:', 'HandleVisibility', 'off');
@@ -720,13 +720,13 @@ for s = all_target_subjs
     xlabel('Time (s)'); ylabel('Voltage (\muV)');
     title(sprintf('S%d C3 ERP: Rand Null', s), 'FontSize', 16, 'FontWeight', 'bold');
     legend('Location', 'best'); grid on;
-    
+
     % Attach top title directly to t_verify so exportgraphics NEVER crops it out
     excl_tag = '';
     if subj_excluded_2_3(s), excl_tag = ' [EXCLUDED: <80% CLEAN TRIALS]'; end
     title(t_verify, sprintf('Subject %d Trial Screening%s (Rand 500: %g \\muV, %.2f MAD | Rand Null: %g \\muV, %.2f MAD)', ...
         s, excl_tag, d_thresh_500, mad_500, d_thresh_mis, mad_mis), 'FontSize', 20, 'FontWeight', 'bold');
-    
+
     fig_png_path = fullfile(screening_fig_dir, sprintf('Subject_%02d_Trial_Screening_32Ch_600ppi.png', s));
     try
         exportgraphics(fig_verify, fig_png_path, 'Resolution', 600);
@@ -782,9 +782,9 @@ end
 
 n_sub_half = 10; % 10 clean trials for Half A (basis) and 10 for Half B (projection)
 
-%% =========================================================================
-%% SECTION 3C: INTRINSIC DIMENSIONALITY (MARCHENKO-PASTUR & VELICER'S MAP)
-%% =========================================================================
+% ------------------------------------------------------------------
+% SECTION 3C: INTRINSIC DIMENSIONALITY (MARCHENKO-PASTUR & VELICER'S MAP)
+% ------------------------------------------------------------------
 fprintf('\n======================================================\n');
 fprintf(' RUNNING INTRINSIC DIMENSIONALITY TESTS (MP & VELICER MAP)\n');
 fprintf('======================================================\n');
@@ -795,7 +795,7 @@ map_per_subj = nan(n_ret_dim, 1);
 
 for s_i = 1:n_ret_dim
     s = valid_retained_subjs(s_i);
-    
+
     % Concatenate baseline-corrected clean ERPs across all 5 conditions (Broadband Raw)
     X_concat_dim = [];
     for c_p = 1:length(cfg.all_conds)
@@ -807,7 +807,7 @@ for s_i = 1:n_ret_dim
         X_c_bc = erp_c(:, iWin) - b_c;
         X_concat_dim = [X_concat_dim, X_c_bc]; %#ok<AGROW>
     end
-    
+
     % 1. Marchenko-Pastur (MP) Threshold on [Channels x Time]
     [N_dim, T_dim] = size(X_concat_dim);
     C_dim    = covCentered(X_concat_dim, zeros(N_dim, 1));
@@ -816,10 +816,10 @@ for s_i = 1:n_ret_dim
     sigma2   = mean(eig_vals);
     lam_max  = sigma2 * (1 + sqrt(1 / Q_ratio))^2;
     mp_per_subj(s_i) = sum(eig_vals > lam_max);
-    
+
     % 2. Velicer's Minimum Average Partial (MAP) Test on [Time x Channels]
     [map_per_subj(s_i), ~] = local_velicer_map(X_concat_dim');
-    
+
     fprintf('  Subj %02d | MP = %2d PCs | Velicer MAP = %2d factors\n', ...
         s, mp_per_subj(s_i), map_per_subj(s_i));
 end
@@ -845,10 +845,14 @@ T_dim_summary = table(valid_retained_subjs(:), mp_per_subj, map_per_subj, ...
     'VariableNames', {'Subject', 'Marchenko_Pastur_PCs', 'Velicer_MAP_Factors', 'Min_MP_MAP'});
 writetable(T_dim_summary, fullfile(output_path, 'Intrinsic_Dimensionality_MP_MAP.csv'));
 
+conserved_dirs_by_band = struct();
+raw_conserved_dirs     = [];
+raw_num_sig            = [];
+
 for band_idx = 1:length(bands_to_process)
     band_name = bands_to_process{band_idx};
     % is_evoked_ratio = strcmp(band_name, 'BetaAlphaRatio');
-    
+
     % if is_evoked_ratio
     %     current_data = data_all_conds.Alpha; % Used only to check condition fields & valid trial indices
     % else
@@ -857,13 +861,13 @@ for band_idx = 1:length(bands_to_process)
     is_evoked_ratio = false; % BetaAlphaRatio is now pre-computed per trial and averaged across trials
     current_data    = data_all_conds.(band_name);
     num_subjects = length(current_data.(cfg.ref_cond));
-    
+
     for dest = dest_list
         fprintf(dest, '\n\n==================================================================================\n');
         fprintf(dest, '   BAND: %s | UNIVERSAL BASIS (m = %d VALIDATED DIRECTIONS)\n', upper(band_name), cfg.m);
         fprintf(dest, '==================================================================================\n');
     end
-    
+
     group_dir = fullfile(output_path, 'group', band_name, 'Universal_5D');
     if ~exist(group_dir, 'dir'), mkdir(group_dir); end
 
@@ -871,11 +875,11 @@ for band_idx = 1:length(bands_to_process)
     C_all_subjs  = nan(cfg.num_ch, cfg.num_ch, num_subjects);
     lam_frac_all = nan(cfg.m, num_subjects);
     gap_all      = nan(cfg.m - 1, num_subjects);
-    lam_full_all = nan(cfg.num_ch, num_subjects); 
-    
+    lam_full_all = nan(cfg.num_ch, num_subjects);
+
     for s = valid_retained_subjs
         rng(cfg.seed + s);
-        
+
         % 1. Concatenate baseline-corrected Half-A ERPs (10 trials each) across all 5 conditions
         X_concat_A = [];
         for c_p = 1:length(cfg.all_conds)
@@ -885,7 +889,7 @@ for band_idx = 1:length(bands_to_process)
             valid_c = find(~isnan(squeeze(raw_c(1, 1, :))));
             perm_c  = valid_c(randperm(length(valid_c)));
             n_h     = min(n_sub_half, floor(length(valid_c) / 2));
-            
+
             if is_evoked_ratio
                 erp_a  = mean(data_all_conds.Alpha.(c_pname){s}(:, :, perm_c(1:n_h)), 3, 'omitnan');
                 erp_b  = mean(data_all_conds.Beta.(c_pname){s}(:, :, perm_c(1:n_h)),  3, 'omitnan');
@@ -895,34 +899,34 @@ for band_idx = 1:length(bands_to_process)
             end
             b_cA    = mean(erp_cA(:, iBase), 2, 'omitnan');
             X_cA_bc = erp_cA(:, iWin) - b_cA;
-            X_concat_A = [X_concat_A, X_cA_bc]; 
+            X_concat_A = [X_concat_A, X_cA_bc];
         end
-        
+
         % 2. Centered dynamic covariance across the concatenated 5-condition matrix
         C_A_cent = covCentered(X_concat_A, zeros(cfg.num_ch, 1));
         C_all_subjs(:, :, s) = C_A_cent / (trace(C_A_cent) + eps); % Trace-normalized for unbiased template
-        
+
         [V, D] = eig(C_A_cent, 'vector');
         [lam, ord] = sort(D, 'descend');
         V = V(:, ord);
-        
+
         Xi_all_subjs(:, :, s) = V(:, 1:cfg.m);
         lam_frac_all(:, s)    = lam(1:cfg.m) / sum(lam);
         gap_all(:, s)         = (lam(1:cfg.m-1) - lam(2:cfg.m)) ./ lam(1:cfg.m-1);
-        lam_full_all(:, s)    = lam / sum(lam); 
+        lam_full_all(:, s)    = lam / sum(lam);
     end
-    
+
     aggregate_spectra.(band_name) = mean(cumsum(lam_full_all(:, valid_retained_subjs), 1), 2, 'omitnan') * 100;
-    
+
     % Preserve raw eigenvalue-ordered eigenvectors for "Before" heatmap diagnostic
     Xi_unaligned = Xi_all_subjs;
-    
+
     % --- HUNGARIAN (MATCHPAIRS) ALIGNMENT AGAINST GROUP COVARIANCE TEMPLATE ---
     C_group_mean = mean(C_all_subjs(:, :, valid_retained_subjs), 3, 'omitnan');
     [V_tmpl, D_tmpl] = eig(C_group_mean, 'vector');
     [~, ord_tmpl]    = sort(real(D_tmpl), 'descend');
     Xi_template      = real(V_tmpl(:, ord_tmpl(1:cfg.m)));
-    
+
     % Orient template consistently with the first retained subject for visual continuity
     ref_align_subj = valid_retained_subjs(1);
     for k = 1:cfg.m
@@ -930,26 +934,26 @@ for band_idx = 1:length(bands_to_process)
             Xi_template(:, k) = -Xi_template(:, k);
         end
     end
-    
+
     Xi_aligned       = nan(size(Xi_all_subjs));
     match_order_log  = nan(num_subjects, cfg.m);
-    
+
     fprintf('\n--- Hungarian (matchpairs) Component Alignment [%s] ---\n', upper(band_name));
     for s = valid_retained_subjs
         Xi_s = Xi_unaligned(:, :, s);
-        
+
         % Cost matrix: 1 - |cosine similarity| between template (rows) and subject modes (cols)
         sim_mat  = abs(Xi_template' * Xi_s); % [m x m], columns are unit-norm
         cost_mat = 1 - sim_mat;
-        
+
         % Solve optimal 1-to-1 assignment minimizing total cost (maximizing total |cos sim|)
         pairs = matchpairs(cost_mat, 10); % costUnmatched = 10 > max cost (1) forces complete matching
-        
+
         % Sort pairs by template component index 1..cfg.m
         [~, p_ord]  = sort(pairs(:, 1), 'ascend');
         perm_s      = pairs(p_ord, 2)';
         match_order_log(s, :) = perm_s;
-        
+
         % Reorder subject eigenvectors & variance fractions, then sign-align to template
         Xi_matched = Xi_s(:, perm_s);
         for k = 1:cfg.m
@@ -959,17 +963,17 @@ for band_idx = 1:length(bands_to_process)
         end
         Xi_aligned(:, :, s) = Xi_matched;
         lam_frac_all(:, s)  = lam_frac_all(perm_s, s);
-        
+
         if ~isequal(perm_s, 1:cfg.m)
             fprintf('  Subj %02d SWAPPED -> matched order: %s\n', s, mat2str(perm_s));
         else
             fprintf('  Subj %02d unchanged: %s\n', s, mat2str(perm_s));
         end
     end
-    
+
     save(fullfile(group_dir, 'spectra.mat'), 'lam_frac_all', 'gap_all', ...
         'valid_retained_subjs', 'Xi_template', 'match_order_log');
-    
+
     % ------------------------------------------------------------------
     %% FIGURE 2B: SPATIAL TOPOGRAPHIES (BEFORE vs. AFTER HUNGARIAN ALIGNMENT)
     % ------------------------------------------------------------------
@@ -977,7 +981,7 @@ for band_idx = 1:length(bands_to_process)
     % you can include them in subjs_topo (e.g., subjs_topo = [1, 2, 5, 7];)
     subjs_topo = valid_retained_subjs(1:min(4, length(valid_retained_subjs)));
     n_rows_B   = length(subjs_topo);
-    
+
     % Sign-align Xi_unaligned to Subject 1 (no reordering) purely for visual polarity consistency
     Xi_unaligned_signed = Xi_unaligned;
     ref_align_subj      = valid_retained_subjs(1);
@@ -988,25 +992,25 @@ for band_idx = 1:length(bands_to_process)
             end
         end
     end
-    
+
     topo_stages_B = { ...
         'Before Hungarian Alignment', 'Figure_2B_Deliverable_B_Topos_BeforeMatchPairs', Xi_unaligned_signed; ...
         'After Hungarian Alignment',  'Figure_2B_Deliverable_B_Topos_AfterMatchPairs',  Xi_aligned};
-    
+
     fig_w_B = 220 * cfg.m + 120;
     fig_h_B = 210 * n_rows_B;
-    
+
     for st_b = 1:size(topo_stages_B, 1)
         stage_lbl_B = topo_stages_B{st_b, 1};
         file_name_B = topo_stages_B{st_b, 2};
         Xi_plot_B   = topo_stages_B{st_b, 3};
-        
+
         figB = figure('Units', 'pixels', 'Position', [100, 100, fig_w_B, fig_h_B], ...
             'Color', 'w', 'Visible', 'off', ...
             'Name', sprintf('Figure 2B (%s): %s', band_name, stage_lbl_B), ...
             'PaperUnits', 'inches', 'PaperSize', [fig_w_B/100, fig_h_B/100], ...
             'PaperPosition', [0, 0, fig_w_B/100, fig_h_B/100], 'PaperPositionMode', 'manual');
-        
+
         for r_idx = 1:n_rows_B
             s = subjs_topo(r_idx);
             for k = 1:cfg.m
@@ -1015,17 +1019,17 @@ for band_idx = 1:length(bands_to_process)
                 pos_b(1) = pos_b(1) * 0.92;
                 pos_b(3) = pos_b(3) * 0.92;
                 set(ax_b, 'Position', pos_b, 'Color', 'w');
-                
+
                 topoplot(Xi_plot_B(:, k, s), EEG.chanlocs, 'maplimits', [-0.4, 0.4], ...
                     'electrodes', 'on', 'style', 'map', 'shading', 'interp', ...
                     'colormap', parula(256));
                 colormap(ax_b, parula(256)); clim(ax_b, [-0.4, 0.4]);
-                
+
                 % Column header (\xi_1 ... \xi_m) on the top row
                 if r_idx == 1
                     title(sprintf('\\xi_%d', k), 'FontSize', 24, 'FontWeight', 'bold');
                 end
-                
+
                 % Row label (Subj ID) on the first column
                 if k == 1
                     text(-0.75, 0, sprintf('Subj %d', s), 'Rotation', 90, ...
@@ -1034,7 +1038,7 @@ for band_idx = 1:length(bands_to_process)
                 end
             end
         end
-        
+
         cb_B = colorbar('Position', [0.91, 0.15, 0.018, 0.72]);
         cb_B.Limits           = [-0.4, 0.4];
         cb_B.Ticks            = -0.4 : 0.2 : 0.4;
@@ -1042,18 +1046,18 @@ for band_idx = 1:length(bands_to_process)
         cb_B.Label.FontSize   = 20;
         cb_B.Label.FontWeight = 'bold';
         cb_B.FontSize         = 16;
-        
+
         colormap(figB, parula(256));
         all_axes_B = findall(figB, 'type', 'axes');
         for a = 1:length(all_axes_B), colormap(all_axes_B(a), parula(256)); end
-        
+
         set(figB, 'Color', 'w', 'InvertHardcopy', 'off');
         set(figB, 'PaperUnits', 'inches', 'PaperSize', [fig_w_B/100, fig_h_B/100], ...
             'PaperPosition', [0, 0, fig_w_B/100, fig_h_B/100], 'PaperPositionMode', 'manual');
-        
+
         save_file_B = fullfile(group_dir, file_name_B);
         exportgraphics(figB, [save_file_B, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
-        print(figB, [save_file_B, '.svg'], '-dsvg', '-vector');
+        exportgraphics(figB, [save_file_B, '.svg'], 'ContentType', 'vector');
         fprintf('  -> Exported Figure 2B (%s): %s\n', stage_lbl_B, [save_file_B, '.png']);
         close(figB);
     end
@@ -1064,9 +1068,9 @@ for band_idx = 1:length(bands_to_process)
     % ------------------------------------------------------------------
     n_ret     = length(valid_retained_subjs);
     num_pairs = (n_ret * (n_ret - 1)) / 2;
-    n_perms   = 1000;
+    n_perms   = 5000;
     triu_mask = triu(true(n_ret), 1); % Upper triangle (66 unique subject pairs)
-    
+
     % ==================================================================
     % STAGE 1: BEFORE ALIGNMENT (UNALIGNED EIGENVECTORS + UNALIGNED NULL)
     % ==================================================================
@@ -1078,7 +1082,7 @@ for band_idx = 1:length(bands_to_process)
         subj_subj_sim_before(:, :, k) = Sk;
         true_mean_sim_before(k)       = mean(Sk(triu_mask));
     end
-    
+
     off_diag_sims = [];
     for idx1 = 1:n_ret
         s1 = valid_retained_subjs(idx1);
@@ -1089,17 +1093,17 @@ for band_idx = 1:length(bands_to_process)
                     if k1 ~= k2
                         v1 = Xi_unaligned(:, k1, s1);
                         v2 = Xi_unaligned(:, k2, s2);
-                        off_diag_sims(end+1, 1) = abs(dot(v1, v2)) / (norm(v1) * norm(v2) + eps); %#ok<AGROW>
+                        off_diag_sims(end+1, 1) = abs(dot(v1, v2)) / (norm(v1) * norm(v2) + eps);
                     end
                 end
             end
         end
     end
-    
+
     null_mean_sim_before = zeros(cfg.m, n_perms);
     p_vals_before        = zeros(cfg.m, 1);
     thresh_95_before     = zeros(cfg.m, 1);
-    
+
     rng(cfg.seed + 999);
     for p_idx = 1:n_perms
         for k = 1:cfg.m
@@ -1111,7 +1115,7 @@ for band_idx = 1:length(bands_to_process)
         p_vals_before(k)    = (1 + sum(null_mean_sim_before(k, :) >= true_mean_sim_before(k))) / (1 + n_perms);
         thresh_95_before(k) = prctile(null_mean_sim_before(k, :), 95);
     end
-    
+
     % ==================================================================
     % STAGE 2: AFTER ALIGNMENT (HUNGARIAN-MATCHED EIGENVECTORS + HUNGARIAN NULL)
     % ==================================================================
@@ -1123,33 +1127,33 @@ for band_idx = 1:length(bands_to_process)
         subj_subj_sim(:, :, k) = Sk;
         true_mean_sim(k)       = mean(Sk(triu_mask));
     end
-    
+
     null_mean_sim = zeros(cfg.m, n_perms);
     p_vals        = zeros(cfg.m, 1);
     thresh_95     = zeros(cfg.m, 1);
-    
+
     Xi_ret_raw = Xi_unaligned(:, :, valid_retained_subjs); % [32 x m x n_ret]
     C_ret_raw  = C_all_subjs(:, :, valid_retained_subjs);  % [32 x 32 x n_ret]
-    
+
     rng(cfg.seed + 999);
     for p_idx = 1:n_perms
         Xi_null_raw = zeros(cfg.num_ch, cfg.m, n_ret);
         C_null_sum  = zeros(cfg.num_ch, cfg.num_ch);
-        
+
         % (a) Independently shuffle 32 channels per subject (preserves orthonormality)
         for idx_s = 1:n_ret
             ch_perm = randperm(cfg.num_ch);
             Xi_null_raw(:, :, idx_s) = Xi_ret_raw(ch_perm, :, idx_s);
             C_null_sum = C_null_sum + C_ret_raw(ch_perm, ch_perm, idx_s);
         end
-        
+
         % (b) Null group covariance template
         C_null_mean = C_null_sum / n_ret;
         C_null_mean = (C_null_mean + C_null_mean') / 2;
         [V_null_t, D_null_t] = eig(C_null_mean, 'vector');
         [~, ord_null_t]      = sort(real(D_null_t), 'descend');
         Xi_tmpl_null         = real(V_null_t(:, ord_null_t(1:cfg.m)));
-        
+
         % (c) Hungarian (matchpairs) alignment per subject against null template
         Xi_null_matched = zeros(cfg.num_ch, cfg.m, n_ret);
         for idx_s = 1:n_ret
@@ -1160,7 +1164,7 @@ for band_idx = 1:length(bands_to_process)
             perm_n    = pairs_n(p_o, 2)';
             Xi_null_matched(:, :, idx_s) = Xi_s_null(:, perm_n);
         end
-        
+
         % (d) Vectorized mean pairwise |cosine similarity| across 66 subject pairs
         for k = 1:cfg.m
             Uk  = squeeze(Xi_null_matched(:, k, :));
@@ -1168,29 +1172,56 @@ for band_idx = 1:length(bands_to_process)
             null_mean_sim(k, p_idx) = mean(S_k(triu_mask));
         end
     end
-    
+
     for k = 1:cfg.m
         p_vals(k)    = (1 + sum(null_mean_sim(k, :) >= true_mean_sim(k))) / (1 + n_perms);
         thresh_95(k) = prctile(null_mean_sim(k, :), 95);
     end
-    
+
     % Save both Before and After metrics (After kept under canonical field names for downstream code)
     save(fullfile(group_dir, 'subj_subj_similarity.mat'), ...
         'subj_subj_sim', 'valid_retained_subjs', 'Xi_aligned', 'Xi_unaligned', ...
         'true_mean_sim', 'null_mean_sim', 'p_vals', 'thresh_95', ...
         'subj_subj_sim_before', 'true_mean_sim_before', 'null_mean_sim_before', ...
         'p_vals_before', 'thresh_95_before');
-    
+
+    % Determine order-conserved directions per signal tier
+    alpha_cons   = 0.001;
+    min_sim_cons = 0.40; % Optional effect-size floor (set to 0 for pure p < 0.001)
+
+    if strcmp(band_name, 'BetaAlphaRatio')
+        conserved_dirs = 1;
+    else
+        conserved_dirs = find((p_vals < alpha_cons) & (true_mean_sim >= min_sim_cons))';
+        if isempty(conserved_dirs)
+            warning('No directions passed p < %.3f & sim >= %.2f in %s; falling back to Xi_1.', ...
+                alpha_cons, min_sim_cons, band_name);
+            conserved_dirs = 1;
+        end
+    end
+
+    m_cons = length(conserved_dirs);
+    conserved_dirs_by_band.(band_name) = conserved_dirs;
+
+    % Preserve Broadband Raw's conserved count for shared-axis cross-band layouts
+    if strcmp(band_name, 'Raw')
+        raw_conserved_dirs = conserved_dirs;
+        raw_num_sig        = m_cons;
+    end
+
+    fprintf('  -> [%s] Using %d order-conserved direction(s): %s\n', ...
+        upper(band_name), m_cons, mat2str(conserved_dirs));
+
     % ==================================================================
     % RENDER BOTH FIGURE 2C VERSIONS (BEFORE & AFTER HUNGARIAN ALIGNMENT)
     % ==================================================================
     fig2C_stages = { ...
         'BeforeMatchPairs', subj_subj_sim_before, true_mean_sim_before, null_mean_sim_before, p_vals_before, thresh_95_before; ...
         'AfterMatchPairs',  subj_subj_sim,        true_mean_sim,        null_mean_sim,        p_vals,        thresh_95};
-    
+
     fig_w = 1920;
     fig_h = 880;
-    
+
     for st_c = 1:size(fig2C_stages, 1)
         st_tag  = fig2C_stages{st_c, 1};
         sim_mat = fig2C_stages{st_c, 2};
@@ -1198,45 +1229,45 @@ for band_idx = 1:length(bands_to_process)
         nul_sim = fig2C_stages{st_c, 4};
         p_vec   = fig2C_stages{st_c, 5};
         th_vec  = fig2C_stages{st_c, 6};
-        
+
         figC_comb = figure('Units', 'pixels', 'Position', [60, 40, fig_w, fig_h], ...
             'Color', 'w', 'Visible', 'off', ...
             'Name', sprintf('Figure 2C (%s — %s)', band_name, st_tag), ...
             'PaperUnits', 'inches', 'PaperSize', [fig_w/100, fig_h/100], ...
             'PaperPosition', [0, 0, fig_w/100, fig_h/100], 'PaperPositionMode', 'manual');
-        
+
         left_m  = 0.065;
         right_m = 0.085;
         h_gap   = 0.024;
         avail_w = 1.0 - left_m - right_m;
         col_w   = (avail_w - (cfg.m - 1) * h_gap) / cfg.m;
-        
+
         h_hm   = (col_w * fig_w) / fig_h;
         h_hist = 0.75 * h_hm;
         y_hist = 0.090;
         v_gap  = 0.140;
         y_hm   = y_hist + h_hist + v_gap;
-        
+
         % ROW 1: PAIRWISE COSINE SIMILARITY HEATMAPS
         for k = 1:cfg.m
             x_col = left_m + (k - 1) * (col_w + h_gap);
             ax_hm = axes('Position', [x_col, y_hm, col_w, h_hm], 'Color', 'w');
-            
+
             imagesc(ax_hm, sim_mat(:, :, k));
             colormap(ax_hm, parula(256)); clim(ax_hm, [0, 1]); axis(ax_hm, 'square');
             set(ax_hm, 'FontSize', 16, 'FontWeight', 'bold', 'LineWidth', 1.2, 'TickDir', 'out');
-            
+
             title(ax_hm, sprintf('\\xi_%d', k), 'FontSize', 24, 'FontWeight', 'bold');
             xticks(ax_hm, [1, n_ret]); yticks(ax_hm, [1, n_ret]);
             xlabel(ax_hm, 'Subject', 'FontSize', 16, 'FontWeight', 'bold');
-            
+
             if k == 1
                 ylabel(ax_hm, 'Subject Index', 'FontSize', 20, 'FontWeight', 'bold');
             else
                 yticklabels(ax_hm, {});
             end
         end
-        
+
         % COLORBAR RESTRICTED TO HEATMAP ROW
         x_cb = left_m + cfg.m * col_w + (cfg.m - 1) * h_gap + 0.015;
         w_cb = 0.012;
@@ -1249,55 +1280,57 @@ for band_idx = 1:length(bands_to_process)
         cb_sim.Label.String     = '|Cosine Similarity|';
         cb_sim.Label.FontSize   = 18;
         cb_sim.Label.FontWeight = 'bold';
-        
+
         % ROW 2: PERMUTATION TEST HISTOGRAMS
         for k = 1:cfg.m
             x_col = left_m + (k - 1) * (col_w + h_gap);
             ax_hist = axes('Position', [x_col, y_hist, col_w, h_hist], 'Color', 'w');
             hold(ax_hist, 'on');
             set(ax_hist, 'FontSize', 15, 'FontWeight', 'bold', 'LineWidth', 1.2, 'TickDir', 'out');
-            
+
             histogram(ax_hist, nul_sim(k, :), 30, 'Normalization', 'probability', ...
                 'FaceColor', [0.72 0.72 0.72], 'EdgeColor', 'none');
-            
+
             xline(ax_hist, th_vec(k), 'k--', 'LineWidth', 1.8, 'Label', '95% Thresh', ...
                 'LabelOrientation', 'horizontal', 'LabelVerticalAlignment', 'top', ...
                 'LabelHorizontalAlignment', 'left', 'FontSize', 13);
-            
-            if p_vec(k) < 0.05
-                line_color = [0.80 0.40 0.00]; % Okabe-Ito vermillion
+
+            if p_vec(k) < alpha_cons && obs_sim(k) >= min_sim_cons
+                line_color = [0.80 0.40 0.00]; % Conserved mode (Okabe-Ito vermillion)
             else
-                line_color = [0.25 0.25 0.25];
+                line_color = [0.25 0.25 0.25]; % Non-conserved mode (gray)
             end
             xline(ax_hist, obs_sim(k), '-', 'Color', line_color, 'LineWidth', 2.6, ...
                 'Label', 'True Sim', 'LabelOrientation', 'horizontal', ...
                 'LabelVerticalAlignment', 'middle', 'LabelHorizontalAlignment', 'left', 'FontSize', 13);
-            
+
             title(ax_hist, sprintf('p = %.3f', p_vec(k)), 'FontSize', 18, 'FontWeight', 'bold');
             xlabel(ax_hist, 'Mean |Cosine Sim|', 'FontSize', 16, 'FontWeight', 'bold');
-            
+
             if k == 1
                 ylabel(ax_hist, 'Probability', 'FontSize', 18, 'FontWeight', 'bold');
             else
                 yticklabels(ax_hist, {});
             end
-            
+
             xlim(ax_hist, [0, max([max(nul_sim(k, :)), obs_sim(k)]) * 1.18]);
             grid(ax_hist, 'on'); box(ax_hist, 'on');
         end
-        
+
         all_axes = findall(figC_comb, 'type', 'axes');
         for a = 1:length(all_axes), colormap(all_axes(a), parula(256)); end
         set(figC_comb, 'Color', 'w', 'InvertHardcopy', 'off');
         set(figC_comb, 'PaperUnits', 'inches', 'PaperSize', [fig_w/100, fig_h/100], ...
             'PaperPosition', [0, 0, fig_w/100, fig_h/100], 'PaperPositionMode', 'manual');
-        
+
         save_comb_main = fullfile(group_dir, sprintf('Figure_2C_Deliverable_C_SubjSubj_Sim_Permutation_%s', st_tag));
         exportgraphics(figC_comb, [save_comb_main, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
-        print(figC_comb, [save_comb_main, '.svg'], '-dsvg', '-vector');
+        exportgraphics(figC_comb, [save_comb_main, '.svg'], 'ContentType', 'vector');
         fprintf('  -> Exported Figure 2C (%s): %s\n', st_tag, [save_comb_main, '.png']);
         close(figC_comb);
     end
+
+
 
     % ------------------------------------------------------------------
     %% FIGURES 2D & 2E: FULL m x m CROSS-COMPONENT COSINE SIMILARITY
@@ -1306,19 +1339,19 @@ for band_idx = 1:length(bands_to_process)
     m_grid        = cfg.m;
     band_disp_2d  = strrep(strrep(band_name, 'BetaAlphaRatio', 'Beta/Alpha Ratio'), 'Raw', 'Broadband Raw');
     subj_tick_lbls = arrayfun(@(x) sprintf('%d', x), valid_retained_subjs, 'UniformOutput', false);
-    
+
     align_stages = { ...
         'Before_MatchPairs', 'Before Hungarian Alignment', 'Figure_2D_CrossComponent_BeforeMatchPairs', Xi_unaligned; ...
         'After_MatchPairs',  'After Hungarian Alignment',  'Figure_2E_CrossComponent_AfterMatchPairs',  Xi_aligned};
-    
+
     cross_comp_before = nan(n_ret, n_ret, m_grid, m_grid);
     cross_comp_after  = nan(n_ret, n_ret, m_grid, m_grid);
-    
+
     for st_idx = 1:size(align_stages, 1)
         stage_title = align_stages{st_idx, 2};
         file_prefix = align_stages{st_idx, 3};
         Xi_curr     = align_stages{st_idx, 4};
-        
+
         cross_comp_sim = nan(n_ret, n_ret, m_grid, m_grid);
         for k1 = 1:m_grid
             for k2 = 1:m_grid
@@ -1334,13 +1367,13 @@ for band_idx = 1:length(bands_to_process)
                 end
             end
         end
-        
+
         if st_idx == 1
             cross_comp_before = cross_comp_sim;
         else
             cross_comp_after  = cross_comp_sim;
         end
-        
+
         % Locked canvas dimensions (16.5 x 15.0 in) for both 600 ppi PNG & Vector SVG
         fig_w_2d = 1650;
         fig_h_2d = 1500;
@@ -1349,42 +1382,42 @@ for band_idx = 1:length(bands_to_process)
             'Name', sprintf('%s (%s)', stage_title, band_disp_2d), ...
             'PaperUnits', 'inches', 'PaperSize', [16.5, 15.0], ...
             'PaperPosition', [0, 0, 16.5, 15.0], 'PaperPositionMode', 'manual');
-        
+
         left_m  = 0.085;
         right_m = 0.130;
         top_m   = 0.085;
         bot_m   = 0.080;
         gap_x   = 0.015;
         gap_y   = 0.016;
-        
+
         avail_w = 1.0 - left_m - right_m;
         avail_h = 1.0 - top_m  - bot_m;
-        
+
         tile_px = min(((avail_w - (m_grid - 1) * gap_x) / m_grid) * fig_w_2d, ...
-                      ((avail_h - (m_grid - 1) * gap_y) / m_grid) * fig_h_2d);
+            ((avail_h - (m_grid - 1) * gap_y) / m_grid) * fig_h_2d);
         tile_w  = tile_px / fig_w_2d;
         tile_h  = tile_px / fig_h_2d;
-        
+
         grid_total_w = m_grid * tile_w + (m_grid - 1) * gap_x;
         grid_total_h = m_grid * tile_h + (m_grid - 1) * gap_y;
-        
+
         for k1 = 1:m_grid
             y_pos = bot_m + (m_grid - k1) * (tile_h + gap_y);
             for k2 = 1:m_grid
                 x_pos = left_m + (k2 - 1) * (tile_w + gap_x);
                 ax_cc = axes('Parent', figCC, 'Position', [x_pos, y_pos, tile_w, tile_h], 'Color', 'w');
-                
+
                 imagesc(ax_cc, cross_comp_sim(:, :, k1, k2));
                 colormap(ax_cc, parula(256));
                 clim(ax_cc, [0, 1]);
                 axis(ax_cc, 'square');
-                
+
                 if k1 == k2, lw_box = 2.4; else, lw_box = 1.0; end
                 set(ax_cc, 'FontSize', 10, 'FontWeight', 'bold', 'LineWidth', lw_box, 'TickDir', 'out');
-                
+
                 xticks(ax_cc, 1:n_ret);
                 yticks(ax_cc, 1:n_ret);
-                
+
                 if k1 == 1
                     title(ax_cc, sprintf('\\xi_%d', k2), 'FontSize', 22, 'FontWeight', 'bold');
                 end
@@ -1402,7 +1435,7 @@ for band_idx = 1:length(bands_to_process)
                 end
             end
         end
-        
+
         ax_ov2d = axes('Parent', figCC, 'Position', [0, 0, 1, 1], 'Visible', 'off', ...
             'XLim', [0, 1], 'YLim', [0, 1]);
         text(ax_ov2d, left_m + grid_total_w / 2, 0.968, ...
@@ -1415,7 +1448,7 @@ for band_idx = 1:length(bands_to_process)
         text(ax_ov2d, 0.018, bot_m + grid_total_h / 2, 'Subject ID (Row Component)', ...
             'Rotation', 90, 'HorizontalAlignment', 'center', 'VerticalAlignment', 'middle', ...
             'FontSize', 20, 'FontWeight', 'bold', 'Color', 'k');
-        
+
         x_cb2d = left_m + grid_total_w + 0.022;
         w_cb2d = 0.018;
         ax_cb2d = axes('Parent', figCC, 'Position', [x_cb2d, bot_m, w_cb2d, grid_total_h], 'Visible', 'off');
@@ -1428,25 +1461,27 @@ for band_idx = 1:length(bands_to_process)
         cb2d.Label.String     = '|Cosine Similarity|';
         cb2d.Label.FontSize   = 20;
         cb2d.Label.FontWeight = 'bold';
-        
+
         set(figCC, 'Color', 'w', 'InvertHardcopy', 'off');
         set(figCC, 'PaperUnits', 'inches', 'PaperSize', [16.5, 15.0], ...
             'PaperPosition', [0, 0, 16.5, 15.0], 'PaperPositionMode', 'manual');
-        
+
         save_cc_base = fullfile(group_dir, sprintf('%s_%s', file_prefix, band_name));
         exportgraphics(figCC, [save_cc_base, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
-        print(figCC, [save_cc_base, '.svg'], '-dsvg', '-vector');
+        exportgraphics(figCC, [save_cc_base, '.svg'], 'ContentType', 'vector');
         fprintf('  -> Exported %s: %s\n', stage_title, [save_cc_base, '.png']);
         close(figCC);
     end
-    
+
     save(fullfile(group_dir, 'cross_component_similarity.mat'), ...
         'cross_comp_before', 'cross_comp_after', 'valid_retained_subjs', 'match_order_log', 'm_grid');
 
     % ------------------------------------------------------------------
     %% 5-DIMENSIONAL SPLIT-HALF RESAMPLING & CONDITION PROJECTIONS
     % ------------------------------------------------------------------
+    % Preallocate using the dynamically detected m_cons
     G_splits     = nan(length(cfg.all_conds), cfg.nRep, num_subjects);
+    s_splits     = nan(length(cfg.all_conds), m_cons, cfg.nRep, num_subjects);
     log_r_splits = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
     lat_splits   = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
     sust_splits  = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
@@ -1456,27 +1491,27 @@ for band_idx = 1:length(bands_to_process)
         subj_dir = fullfile(output_path, sprintf('subj%02d', subj), band_name, 'Universal_5D');
         if ~exist(subj_dir, 'dir'), mkdir(subj_dir); end
         save(fullfile(subj_dir, 'cfg.mat'), 'cfg');
-        
+
         Xi_stable = Xi_aligned(:, :, subj);
-        
+
         for rep = 1:cfg.nRep
-            rng(cfg.seed + rep + subj*1000); 
-            
+            rng(cfg.seed + rep + subj*1000);
+
             halfA_idx      = struct();
             halfB_idx      = struct();
             X_concat_rep_A = [];
-            
+
             for c_p = 1:length(cfg.all_conds)
                 cond_p = cfg.all_conds{c_p};
                 if ~isfield(current_data, cond_p), continue; end
                 raw_cp   = current_data.(cond_p){subj};
                 valid_cp = find(~isnan(squeeze(raw_cp(1, 1, :))));
                 perm_cp  = valid_cp(randperm(length(valid_cp)));
-                
+
                 n_sub = min(n_sub_half, floor(length(valid_cp) / 2));
                 halfA_idx.(cond_p) = perm_cp(1:n_sub);
                 halfB_idx.(cond_p) = perm_cp(n_sub + (1:n_sub));
-                
+
                 if is_evoked_ratio
                     erp_a   = mean(data_all_conds.Alpha.(cond_p){subj}(:, :, halfA_idx.(cond_p)), 3, 'omitnan');
                     erp_b   = mean(data_all_conds.Beta.(cond_p){subj}(:, :, halfA_idx.(cond_p)),  3, 'omitnan');
@@ -1486,9 +1521,9 @@ for band_idx = 1:length(bands_to_process)
                 end
                 b_cpA    = mean(erp_cpA(:, iBase), 2, 'omitnan');
                 X_cpA_bc = erp_cpA(:, iWin) - b_cpA;
-                X_concat_rep_A = [X_concat_rep_A, X_cpA_bc]; 
+                X_concat_rep_A = [X_concat_rep_A, X_cpA_bc];
             end
-            
+
             C_A_cent = covCentered(X_concat_rep_A, zeros(cfg.num_ch, 1));
             [V, D]   = eig(C_A_cent, 'vector');
             [lam, ord] = sort(D, 'descend');
@@ -1496,12 +1531,12 @@ for band_idx = 1:length(bands_to_process)
             Xi_rep_raw   = V(:, 1:cfg.m);
             lam_frac_raw = lam(1:cfg.m) / sum(lam);
             gap_rep      = (lam(1:cfg.m-1) - lam(2:cfg.m)) ./ lam(1:cfg.m-1);
-            
+
             % Match split-half eigenvectors to the subject's Hungarian-aligned basis (Xi_stable)
             pairs_rep      = matchpairs(1 - abs(Xi_stable' * Xi_rep_raw), 10);
             [~, p_ord_rep] = sort(pairs_rep(:, 1), 'ascend');
             perm_rep       = pairs_rep(p_ord_rep, 2)';
-            
+
             Xi_rep       = Xi_rep_raw(:, perm_rep);
             lam_frac_rep = lam_frac_raw(perm_rep);
             for k = 1:cfg.m
@@ -1509,9 +1544,9 @@ for band_idx = 1:length(bands_to_process)
                     Xi_rep(:, k) = -Xi_rep(:, k);
                 end
             end
-            
+
             basis_vars = struct('Xi', Xi_rep, 'lam', lam, 'lam_frac', lam_frac_rep, 'gap', gap_rep);
-            
+
             % Held-out Half B of Cued (P1): 5D ceiling & projected-variance peak latency
             raw_ref = current_data.(cfg.ref_cond){subj};
             iA      = halfA_idx.(cfg.ref_cond);
@@ -1526,21 +1561,23 @@ for band_idx = 1:length(bands_to_process)
             bB = mean(erpB(:, iBase), 2, 'omitnan');
             XB = erpB(:, iWin) - bB;
 
+            % Held-out Half B of Cued (P1): conserved-manifold ceiling
             v_ceil = sum((Xi_rep' * XB).^2, 2) / T_win;
-            V_ceil = sum(v_ceil);
+            V_ceil = sum(v_ceil(conserved_dirs));
 
             % Sample-level 100 ms sliding projected variance for Cued (P1)
             traj_B         = movmean((Xi_rep' * (erpB - bB)).^2, win_pts, 2);
             [~, max_idx_B] = max(traj_B(:, iLatSlide), [], 2);
             t_lat_ceil     = t_lat_slide(max_idx_B); % [1 x cfg.m]
-            
+
             split_vars = struct('iA', iA, 'iB', iB);
             proj_vars  = struct('v_ceil', v_ceil);
-            
+
             for c = 1:length(cfg.all_conds)
+
                 cond = cfg.all_conds{c};
                 if ~isfield(current_data, cond), continue; end
-                
+
                 raw_cond = current_data.(cond){subj};
                 idx_k    = halfB_idx.(cond); % Clean held-out Half B
                 if is_evoked_ratio
@@ -1552,33 +1589,38 @@ for band_idx = 1:length(bands_to_process)
                 end
                 bk = mean(erp_k(:, iBase), 2, 'omitnan');
                 Xk = erp_k(:, iWin) - bk;
-                
+
                 split_vars.(cond) = idx_k;
-                v_k = sum((Xi_rep' * Xk).^2, 2) / T_win;
-                V_k = sum(v_k);
-                G_k = V_k / V_ceil;
-                r_k = v_k ./ v_ceil;
+                % Inside for c = 1:length(cfg.all_conds):
+                v_k     = sum((Xi_rep' * Xk).^2, 2) / T_win;
+                V_k     = sum(v_k(conserved_dirs));
+                G_k     = V_k / V_ceil;
+                s_k     = v_k(conserved_dirs) / V_k;
+                r_k     = v_k ./ v_ceil;
                 log_r_k = log(r_k);
-                
-                proj_vars.(cond) = struct('v_k', v_k, 'G', G_k, 's_k', v_k/V_k, 'r', r_k, 'log_r', log_r_k);
-                
+
+                proj_vars.(cond) = struct('v_k', v_k, 'V_k_conserved', V_k, ...
+                    'conserved_dirs', conserved_dirs, 'G', G_k, ...
+                    's_k', s_k, 'r', r_k, 'log_r', log_r_k);
+
                 G_splits(c, rep, subj)        = G_k;
+                s_splits(c, :, rep, subj)     = s_k;
                 log_r_splits(c, :, rep, subj) = log_r_k;
-                
+
                 % Sample-level 100 ms sliding projected variance (matches Fig 3A/3B exactly)
                 traj_k = movmean((Xi_rep' * (erp_k - bk)).^2, win_pts, 2);
                 traj_splits(c, :, :, rep, subj) = traj_k;
-                
+
                 % Latency shift directly from the projected-variance peak in [0.2, 0.8 s]
                 [~, max_idx_k] = max(traj_k(:, iLatSlide), [], 2);
                 lat_splits(c, :, rep, subj) = (t_lat_slide(max_idx_k) - t_lat_ceil) * 1000;
-                
+
                 xbar = mean(Xk, 2); Xd = Xk - xbar;
                 v_sust = (Xi_rep' * xbar).^2;
                 v_dyn  = sum((Xi_rep' * Xd).^2, 2) / T_win;
                 sust_splits(c, :, rep, subj) = v_sust ./ (v_sust + v_dyn + eps);
             end
-                        
+
             rep_str = sprintf('%02d', rep);
             save(fullfile(subj_dir, ['split_rep' rep_str '.mat']), '-struct', 'split_vars');
             save(fullfile(subj_dir, ['basis_rep' rep_str '.mat']), '-struct', 'basis_vars');
@@ -1586,22 +1628,22 @@ for band_idx = 1:length(bands_to_process)
         end
     end
 
-    save(fullfile(group_dir, 'results.mat'), 'G_splits', 'log_r_splits', 'lat_splits', 'sust_splits', 'traj_splits', 'valid_retained_subjs');
+    save(fullfile(group_dir, 'results.mat'), 'G_splits', 's_splits', 'conserved_dirs', ...
+        'm_cons', 'log_r_splits', 'lat_splits', 'sust_splits', 'traj_splits', 'valid_retained_subjs');
+    % ------------------------------------------------------------------
+    % CHECKPOINT 2, 3a & 3b: ALL RETAINED SUBJECTS TABLES & FIGURES
+    % ------------------------------------------------------------------
+    subj_mean_log_r = squeeze(mean(log_r_splits, 3, 'omitnan'));
+    subj_mean_traj  = squeeze(mean(traj_splits, 4, 'omitnan'));
 
-    % ------------------------------------------------------------------
-    %% CHECKPOINT 2, 3a & 3b: ALL RETAINED SUBJECTS TABLES & FIGURES
-    % ------------------------------------------------------------------
-    subj_mean_log_r = squeeze(mean(log_r_splits, 3, 'omitnan')); 
-    subj_mean_traj  = squeeze(mean(traj_splits, 4, 'omitnan'));  
-    
-    all_subjs    = valid_retained_subjs;                     
+    all_subjs    = valid_retained_subjs;
     subj_groups  = {all_subjs};
     cohort_Vital = {sprintf('Average over %d retained subjects (ex. S3, S14)', length(all_subjs))};
     num_groups   = 1;
-    
+
     time_mask_zoom = (t_centers >= -0.1) & (t_centers <= 1.0);
-    time_mask_full = true(size(t_centers)); 
-    
+    time_mask_full = true(size(t_centers));
+
     global_clims = zeros(cfg.m, 1);
     all_log_r    = [];
     for k = 1:cfg.m
@@ -1641,50 +1683,50 @@ for band_idx = 1:length(bands_to_process)
         g_name = subj_group_names{g};
         cohort_disp = strrep(g_name, '_', ' ');
         if curr_n == 0, continue; end
-        
-        grp_mean_log_r = mean(subj_mean_log_r(:, :, curr_subjs), 3, 'omitnan');      
+
+        grp_mean_log_r = mean(subj_mean_log_r(:, :, curr_subjs), 3, 'omitnan');
         grp_se_log_r   = std(subj_mean_log_r(:, :, curr_subjs), 0, 3, 'omitnan') ./ sqrt(curr_n);
-        
+
         aggregate_log_r.(band_name).cohort(g).mean = grp_mean_log_r;
         aggregate_log_r.(band_name).cohort(g).se   = grp_se_log_r;
         aggregate_log_r.(band_name).cohort(g).subj_data = subj_mean_log_r(:, :, curr_subjs);
 
-        subj_mean_G = squeeze(mean(G_splits(:, :, curr_subjs), 2, 'omitnan')); 
+        subj_mean_G = squeeze(mean(G_splits(:, :, curr_subjs), 2, 'omitnan'));
         if curr_n == 1, subj_mean_G = subj_mean_G(:); end
         grp_mean_G = mean(subj_mean_G, 2, 'omitnan');
         aggregate_G.(band_name).cohort(g).mean = grp_mean_G;
         aggregate_G.(band_name).cohort(g).se   = std(subj_mean_G, 0, 2, 'omitnan') ./ sqrt(curr_n);
         aggregate_G.(band_name).cohort(g).subj_data = subj_mean_G;
-        
-        subj_mean_lat = squeeze(mean(mean(lat_splits(:, :, :, curr_subjs), 3, 'omitnan'), 2, 'omitnan')); 
+
+        subj_mean_lat = squeeze(mean(mean(lat_splits(:, :, :, curr_subjs), 3, 'omitnan'), 2, 'omitnan'));
         if curr_n == 1, subj_mean_lat = subj_mean_lat(:); end
         lat_dir_mean = squeeze(mean(lat_splits(:, :, :, curr_subjs), 3, 'omitnan'));
         if curr_n == 1, lat_dir_mean = reshape(lat_dir_mean, [length(cfg.all_conds), cfg.m, 1]); end
         grp_mean_lat_dir = mean(lat_dir_mean, 3, 'omitnan');
-        
+
         aggregate_lat.(band_name).cohort(g).mean = grp_mean_lat_dir;
         aggregate_lat.(band_name).cohort(g).se   = std(lat_dir_mean, 0, 3, 'omitnan') ./ sqrt(curr_n);
-        aggregate_lat.(band_name).cohort(g).subj_data = subj_mean_lat; 
-        
+        aggregate_lat.(band_name).cohort(g).subj_data = subj_mean_lat;
+
         sust_dir_mean = squeeze(mean(sust_splits(:, :, :, curr_subjs), 3, 'omitnan')) * 100;
         if curr_n == 1, sust_dir_mean = reshape(sust_dir_mean, [length(cfg.all_conds), cfg.m, 1]); end
         grp_mean_sust_dir = mean(sust_dir_mean, 3, 'omitnan');
-        
+
         subj_mean_sust = squeeze(mean(mean(sust_splits(:, :, :, curr_subjs), 3, 'omitnan'), 2, 'omitnan')) * 100;
         if curr_n == 1, subj_mean_sust = subj_mean_sust(:); end
         aggregate_sust.(band_name).cohort(g).mean = mean(subj_mean_sust, 2, 'omitnan');
         aggregate_sust.(band_name).cohort(g).se   = std(subj_mean_sust, 0, 2, 'omitnan') ./ sqrt(curr_n);
-        aggregate_sust.(band_name).cohort(g).subj_data = subj_mean_sust; 
-        
+        aggregate_sust.(band_name).cohort(g).subj_data = subj_mean_sust;
+
         % Store full [5 conds x 5 directions x 12 subjects] matrices for 60-point expansion
         aggregate_lat.(band_name).cohort(g).subj_dir_data  = lat_dir_mean;  % [5 x 5 x 12]
         aggregate_sust.(band_name).cohort(g).subj_dir_data = sust_dir_mean; % [5 x 5 x 12]
 
-       % --- COMMAND WINDOW & LOG FILE SUMMARY TABLE PRINTOUT ---
+        % --- COMMAND WINDOW & LOG FILE SUMMARY TABLE PRINTOUT ---
         % Consistently evaluate the first 3 validated manifold directions (Xi_1..Xi_3)
-        num_sig        = min(3, cfg.m);
-        sig_components = 1:num_sig;
-        
+        sig_components = conserved_dirs;
+        num_sig        = m_cons;
+
         % Safety check: sanitize dest_list to prevent invalid file identifier crash
         if exist('fid_sum', 'var') && ~isempty(fid_sum) && fid_sum > 2
             [~, open_mode] = fopen(fid_sum);
@@ -1696,7 +1738,7 @@ for band_idx = 1:length(bands_to_process)
         else
             dest_list = 1;
         end
-        
+
         for dest = dest_list
             fprintf(dest, '\n======================================================================\n');
             fprintf(dest, 'SUMMARY TABLE: %s REFERENCE (BAND: %s) [%s]\n', ...
@@ -1718,13 +1760,13 @@ for band_idx = 1:length(bands_to_process)
                 end
             end
         end
-        
+
         % -----------------------------------------------------------------
         % CHECKPOINT 2: SUBSPACE REDISTRIBUTION PER BAND
         % -----------------------------------------------------------------
         figChk2 = figure('Position', [100, 100, 1400, 600], 'Visible', 'off');
         tiledlayout(1, 2, 'TileSpacing', 'compact', 'Padding', 'normal');
-        
+
         nexttile; hold on; set(gca, 'FontSize', 18);
         yline(0, 'k--', 'LineWidth', 1.8, 'DisplayName', sprintf('Ceiling (%s B)', cfg.ref_cond));
         colors_A = {[0.850 0.325 0.098], [0.929 0.694 0.125], [0.494 0.184 0.556]};
@@ -1740,7 +1782,7 @@ for band_idx = 1:length(bands_to_process)
         xlabel('Spatial Direction Index', 'FontSize', 20); ylabel('log(r_i) \pm SEM', 'FontSize', 20);
         title(sprintf('Stimulus Delivered (%s)', cohort_disp), 'FontSize', 20, 'FontWeight', 'bold');
         legend('Location', 'best', 'FontSize', 14);
-        
+
         nexttile; hold on; set(gca, 'FontSize', 18);
         yline(0, 'k--', 'LineWidth', 1.8, 'DisplayName', sprintf('Ceiling (%s B)', cfg.ref_cond));
         colors_B = {[0.466 0.674 0.188], [0.301 0.745 0.933], [0.494 0.184 0.556]};
@@ -1758,7 +1800,7 @@ for band_idx = 1:length(bands_to_process)
         title(sprintf('Stimulus Omitted / Delayed (%s)', cohort_disp), 'FontSize', 20, 'FontWeight', 'bold');
         legend('Location', 'best', 'FontSize', 14);
         sgtitle(sprintf('Subspace Redistribution: %s %s', band_name, cfg.ref_cond), 'FontSize', 24, 'FontWeight', 'bold');
-        
+
         save_base_chk2 = fullfile(group_dir, sprintf('Checkpoint2_Redistribution_%s', g_name));
         try saveas(figChk2, [save_base_chk2, '.svg']); saveas(figChk2, [save_base_chk2, '.png']); catch, end
         close(figChk2);
@@ -1770,50 +1812,50 @@ for band_idx = 1:length(bands_to_process)
         for dest = dest_list
             fprintf(dest, '\n--- FIGURE 3 HOMOSCEDASTICITY & RM-ANOVA [%s] ---\n', upper(band_name));
         end
-        
+
         stat_dir_names  = cell(cfg.m, 1);
         stat_bartlett_p = zeros(cfg.m, 1);
         stat_homo_pass  = cell(cfg.m, 1);
         stat_rm_F       = zeros(cfg.m, 1);
         stat_rm_p       = zeros(cfg.m, 1);
         stat_rm_p_GG    = zeros(cfg.m, 1);
-        
+
         stat_txt_path = fullfile(group_dir, sprintf('Figure3_Homoscedasticity_and_RMANOVA_%s.txt', band_name));
         stat_csv_path = fullfile(group_dir, sprintf('Figure3_Homoscedasticity_and_RMANOVA_%s.csv', band_name));
         fid_stat = fopen(stat_txt_path, 'w');
-        
+
         if fid_stat > 0
             fprintf(fid_stat, '=========================================================================================================\n');
             fprintf(fid_stat, ' FIGURE 2 STATISTICAL REPORT: %s BAND (ACTIVE WINDOW: 0.0 to 1.0 s)\n', upper(band_name));
             fprintf(fid_stat, '=========================================================================================================\n\n');
         end
-        
+
         for k = 1:cfg.m
             stat_dir_names{k} = sprintf('Xi_%d', k);
             Y_rm = squeeze(mean(subj_mean_traj(:, k, iWin_traj, curr_subjs), 3, 'omitnan'))';
             p_homo = vartestn(Y_rm, 'TestType', 'Bartlett', 'Display', 'off');
             stat_bartlett_p(k) = p_homo;
-            
+
             if p_homo > 0.05
                 stat_homo_pass{k} = 'Pass';
             else
                 stat_homo_pass{k} = 'Violated';
             end
-            
+
             t_rm = array2table(Y_rm, 'VariableNames', {'Cued', 'Unpred_500', 'Rand_500', 'Unpred_2000', 'Rand_Null'});
             WithinDesign = table((1:5)', 'VariableNames', {'Condition'});
             rm_model  = fitrm(t_rm, 'Cued-Rand_Null ~ 1', 'WithinDesign', WithinDesign);
             ranovatbl = ranova(rm_model);
-            
+
             stat_rm_F(k)    = ranovatbl.F(1);
             stat_rm_p(k)    = ranovatbl.pValue(1);
             stat_rm_p_GG(k) = ranovatbl.pValueGG(1);
-            
+
             for dest = dest_list
                 fprintf(dest, 'Direction Xi_%d | Bartlett p = %.4f (%-8s) | RM-ANOVA F(4,%d) = %5.2f, p = %.4f (p_GG = %.4f)\n', ...
                     k, p_homo, stat_homo_pass{k}, ranovatbl.DF(2), stat_rm_F(k), stat_rm_p(k), stat_rm_p_GG(k));
             end
-            
+
             if fid_stat > 0
                 fprintf(fid_stat, '---------------------------------------------------------------------------------------------------------\n');
                 fprintf(fid_stat, 'DIRECTION \\xi_%d:\n', k);
@@ -1823,12 +1865,12 @@ for band_idx = 1:length(bands_to_process)
                 fprintf(fid_stat, '  - Greenhouse-Geisser Adjusted p-value: p_GG = %.5f\n\n', stat_rm_p_GG(k));
             end
         end
-        
+
         if fid_stat > 0
             fclose(fid_stat);
             fprintf('  -> Saved Statistical Text Report: %s\n', stat_txt_path);
         end
-        
+
         T_stat_summary = table(stat_dir_names, stat_bartlett_p, stat_homo_pass, stat_rm_F, stat_rm_p, stat_rm_p_GG, ...
             'VariableNames', {'Direction', 'Bartlett_pValue', 'Homoscedasticity_Status', 'RMANOVA_F_Stat', 'RMANOVA_pValue', 'GreenhouseGeisser_pValue'});
         try
@@ -1839,24 +1881,29 @@ for band_idx = 1:length(bands_to_process)
         end
 
         % -----------------------------------------------------------------
-        % 2. SUPPLEMENTAL FIGURE 2: FULL TRAJECTORIES [-0.6 to 2.4 s]
+        % 2. SUPPLEMENTAL FIGURE 2: FULL TRAJECTORIES [-0.6 to 3.0 s]
         % -----------------------------------------------------------------
-        grp_mean_traj = squeeze(mean(subj_mean_traj(:, :, :, curr_subjs), 4, 'omitnan')); 
+        grp_mean_traj = squeeze(mean(subj_mean_traj(:, :, :, curr_subjs), 4, 'omitnan'));
         grp_sem_traj  = squeeze(std(subj_mean_traj(:, :, :, curr_subjs), 0, 4, 'omitnan')) ./ sqrt(curr_n);
-        
-        figsupp2 = figure('Position', [100, 100, 1600, max(550, num_sig * 420)], 'Color', 'w', 'Visible', 'off');
+
+        supp2a_w = 1700;
+        supp2a_h = max(550, num_sig * 420);
+        figsupp2 = figure('Units', 'pixels', 'Position', [100, 100, supp2a_w, supp2a_h], ...
+            'Color', 'w', 'Visible', 'off', ...
+            'PaperUnits', 'inches', 'PaperSize', [supp2a_w/100, supp2a_h/100], ...
+            'PaperPosition', [0, 0, supp2a_w/100, supp2a_h/100], 'PaperPositionMode', 'manual');
         tiledlayout(num_sig, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
-        
+
         for k_idx = 1:num_sig
             k = sig_components(k_idx);
             row_upper  = grp_mean_traj(:, k, :) + grp_sem_traj(:, k, :);
             cp3a_max_y = max(row_upper(:), [], 'omitnan') * 1.18;
             if isempty(cp3a_max_y) || isnan(cp3a_max_y) || cp3a_max_y <= 0, cp3a_max_y = 10; end
-            
-            % Left Column: Stimulus Delivered (Full Window)
+
+            % Left Column: Stimulus Delivered ([-0.6, 3.0 s])
             nexttile; hold on; set(gca, 'FontSize', 18, 'Color', 'w', 'TickDir', 'out');
             xline(0, 'k--', 'LineWidth', 1.2, 'HandleVisibility', 'off');
-            
+
             for c_cell = [{'P1'}, cfg.group_A]
                 c_str = c_cell{1};
                 c_idx = find(strcmp(cfg.all_conds, c_str));
@@ -1867,15 +1914,15 @@ for band_idx = 1:length(bands_to_process)
                 plot(t_centers, y_val, 'Color', cond_colors(c_str), 'LineStyle', cond_styles(c_str), ...
                     'LineWidth', cond_widths(c_str), 'DisplayName', clean_name(c_str));
             end
-            grid on; xlim([t_centers(1), t_centers(end)]); ylim([0, cp3a_max_y]);
+            grid on; xlim([-0.6, 3.0]); xticks(-0.5:0.5:3.0); ylim([0, cp3a_max_y]);
             ylabel(sprintf('\\xi_%d Proj. Var', k), 'FontSize', 18, 'FontWeight', 'bold');
             if k_idx == 1, legend('Location', 'northeast', 'Box', 'off', 'FontSize', 15); end
             if k_idx == num_sig, xlabel('Time (s)', 'FontSize', 18, 'FontWeight', 'bold'); end
-            
-            % Right Column: Stimulus Omitted / Delayed (Full Window)
+
+            % Right Column: Stimulus Omitted / Delayed ([-0.6, 3.0 s])
             nexttile; hold on; set(gca, 'FontSize', 18, 'Color', 'w', 'TickDir', 'out');
             xline(0, 'k--', 'LineWidth', 1.2, 'HandleVisibility', 'off');
-            
+
             for c_cell = [{'P1'}, cfg.group_B]
                 c_str = c_cell{1};
                 c_idx = find(strcmp(cfg.all_conds, c_str));
@@ -1886,13 +1933,20 @@ for band_idx = 1:length(bands_to_process)
                 plot(t_centers, y_val, 'Color', cond_colors(c_str), 'LineStyle', cond_styles(c_str), ...
                     'LineWidth', cond_widths(c_str), 'DisplayName', clean_name(c_str));
             end
-            grid on; xlim([t_centers(1), t_centers(end)]); ylim([0, cp3a_max_y]);
+            grid on; xlim([-0.6, 3.0]); xticks(-0.5:0.5:3.0); ylim([0, cp3a_max_y]);
             if k_idx == 1, legend('Location', 'northeast', 'Box', 'off', 'FontSize', 15); end
             if k_idx == num_sig, xlabel('Time (s)', 'FontSize', 18, 'FontWeight', 'bold'); end
         end
         set(figsupp2, 'Color', 'w', 'InvertHardcopy', 'off');
+        set(figsupp2, 'PaperUnits', 'inches', 'PaperSize', [supp2a_w/100, supp2a_h/100], ...
+            'PaperPosition', [0, 0, supp2a_w/100, supp2a_h/100], 'PaperPositionMode', 'manual');
         save_supp_3a = fullfile(group_dir, sprintf('Supp_Fig3A_FullTrajectories_%s_%s', band_name, g_name));
-        try exportgraphics(figsupp2, [save_supp_3a, '.png'], 'Resolution', 600, 'BackgroundColor', 'white'); saveas(figsupp2, [save_supp_3a, '.svg']); catch, end
+        try
+            exportgraphics(figsupp2, [save_supp_3a, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
+            print(figsupp2, [save_supp_3a, '.svg'], '-dsvg', '-vector');
+        catch
+            saveas(figsupp2, [save_supp_3a, '.png']);
+        end
         close(figsupp2);
 
         % -----------------------------------------------------------------
@@ -1905,30 +1959,29 @@ for band_idx = 1:length(bands_to_process)
         topo_idx   = find(time_s >= topo_win_s(1) & time_s <= topo_win_s(2));
 
         % Canvas height scaled proportionally (380 px per row -> 1140 px for 3 rows)
-        fig34 = figure('Position', [40, 40, 1850, 380 * num_sig], 'Color', 'w', 'Visible', 'off');
-        
-        % Vertical spacing coordinates adjusted for +10 pt larger fonts
-        top_margin    = 0.045;
-        bottom_margin = 0.110; % Extra headroom for 28 pt 'Time (s)' and tick labels
-        v_gap         = 0.065; % Prevents row-to-row collision
+        fig_h_34      = max(520, 380 * num_sig);
+        fig34         = figure('Position', [40, 40, 1850, fig_h_34], 'Color', 'w', 'Visible', 'off');
+        top_margin    = 45 / fig_h_34;
+        bottom_margin = 125 / fig_h_34; % Guarantees 125 px bottom margin even for 1-row Beta/Alpha
+        v_gap         = 70 / fig_h_34;
         h_row         = (1.0 - top_margin - bottom_margin - (num_sig - 1) * v_gap) / num_sig;
-        
+
         % Horizontal geometry coordinates
         x_topo    = 0.065;     % Shifted right to prevent 32 pt \xi label clipping
         w_topo    = 0.080;
         x_cb      = 0.150;
         w_cb      = 0.010;
-        
+
         x_del     = 0.255;     % Extra gap for 22 pt colorbar ticks & 28 pt ylabel
         w_plot    = 0.310;
         gap_plots = 0.075;
         x_om      = x_del + w_plot + gap_plots; % Ends at 0.950
-        
+
         for k_i = 1:num_sig
             k     = sig_components(k_i);
             xi    = Xi_bar(:, k);
             y_row = bottom_margin + (num_sig - k_i) * (h_row + v_gap);
-            
+
             % Canonical topoplot for direction Xi_k
             if is_evoked_ratio
                 erp_cued_a = mean(cat(3, data_all_conds.Alpha.P1{curr_subjs}), 3, 'omitnan');
@@ -1940,7 +1993,7 @@ for band_idx = 1:length(bands_to_process)
             topo_vec  = xi * mean(xi' * erp_cued(:, topo_idx), 2, 'omitnan');
             max_abs_c = max(abs(topo_vec)) + eps;
             c_lim_k   = [-max_abs_c, max_abs_c];
-            
+
             % COL 1: Topoplot for Direction Xi_k (+10 pt -> 32 pt)
             ax_topo = axes('Position', [x_topo, y_row, w_topo, h_row], 'Color', 'w');
             topoplot(topo_vec, EEG.chanlocs, 'maplimits', c_lim_k, ...
@@ -1948,24 +2001,24 @@ for band_idx = 1:length(bands_to_process)
             colormap(ax_topo, parula(256)); clim(ax_topo, c_lim_k);
             text(ax_topo, -0.78, 0, sprintf('\\xi_%d', k), 'FontSize', 32, ...
                 'FontWeight', 'bold', 'HorizontalAlignment', 'center', 'Clipping', 'off');
-            
+
             % Colorbar (+10 pt -> 22 pt)
             cb_k = colorbar(ax_topo, 'Position', [x_cb, y_row + 0.015, w_cb, h_row - 0.030]);
             cb_k.FontSize = 22;
             cb_k.FontWeight = 'bold';
-            
+
             % Synchronized y-limits for row k
             time_mask_zoom = (t_centers >= -0.1 & t_centers <= 1.0);
             zoom_up = grp_mean_traj(:, k, time_mask_zoom) + grp_sem_traj(:, k, time_mask_zoom);
             max_y   = max(zoom_up(:), [], 'omitnan') * 1.18;
             if isempty(max_y) || ~isfinite(max_y) || max_y <= 0, max_y = 10; end
-            
+
             % COL 2: Stimulus Delivered Trajectory (+10 pt -> 28 pt axes/labels, 24 pt legend)
-            ax_del = axes('Position', [x_del, y_row, w_plot, h_row], 'Color', 'w'); 
+            ax_del = axes('Position', [x_del, y_row, w_plot, h_row], 'Color', 'w');
             hold(ax_del, 'on');
             set(ax_del, 'FontSize', 28, 'FontWeight', 'bold', 'LineWidth', 1.4, 'TickDir', 'out', 'Color', 'w');
             xline(ax_del, 0, 'k--', 'LineWidth', 1.4, 'HandleVisibility', 'off');
-            
+
             for c_cell = {'P1', 'P2_500', 'P3_500'}
                 c_str = c_cell{1};
                 c_idx = find(strcmp(cfg.all_conds, c_str));
@@ -1980,20 +2033,20 @@ for band_idx = 1:length(bands_to_process)
             xticks(ax_del, 0:0.2:1.0);
             ylabel(ax_del, 'Projected Variance', 'FontSize', 28, 'FontWeight', 'bold');
             if k_i == 1, legend(ax_del, 'Location', 'northeast', 'Box', 'off', 'FontSize', 24); end
-            
+
             if k_i < num_sig
                 xticklabels(ax_del, {});
             else
                 xlabel(ax_del, 'Time (s)', 'FontSize', 28, 'FontWeight', 'bold');
             end
             grid(ax_del, 'on');
-            
+
             % COL 3: Stimulus Omitted / Delayed Trajectory (+10 pt -> 28 pt axes/labels, 24 pt legend)
-            ax_om = axes('Position', [x_om, y_row, w_plot, h_row], 'Color', 'w'); 
+            ax_om = axes('Position', [x_om, y_row, w_plot, h_row], 'Color', 'w');
             hold(ax_om, 'on');
             set(ax_om, 'FontSize', 28, 'FontWeight', 'bold', 'LineWidth', 1.4, 'TickDir', 'out', 'Color', 'w');
             xline(ax_om, 0, 'k--', 'LineWidth', 1.4, 'HandleVisibility', 'off');
-            
+
             for c_cell = {'P1', 'P2_2000', 'P3_missing'}
                 c_str = c_cell{1};
                 c_idx = find(strcmp(cfg.all_conds, c_str));
@@ -2007,7 +2060,7 @@ for band_idx = 1:length(bands_to_process)
             xlim(ax_om, [-0.1, 1.0]); ylim(ax_om, [0, max_y]);
             xticks(ax_om, 0:0.2:1.0);
             if k_i == 1, legend(ax_om, 'Location', 'northeast', 'Box', 'off', 'FontSize', 24); end
-            
+
             if k_i < num_sig
                 xticklabels(ax_om, {});
             else
@@ -2015,15 +2068,15 @@ for band_idx = 1:length(bands_to_process)
             end
             grid(ax_om, 'on');
         end
-        
+
         colormap(fig34, parula(256));
         all_axes_34 = findall(fig34, 'type', 'axes');
         for a = 1:length(all_axes_34), colormap(all_axes_34(a), parula(256)); end
         set(fig34, 'Color', 'w', 'InvertHardcopy', 'off');
-        
+
         fig34_out_png = fullfile(group_dir, sprintf('Figure_3_Combined_Main_%s_%s_600ppi.png', band_name, g_name));
         fig34_out_svg = fullfile(group_dir, sprintf('Figure_3_Combined_Main_%s_%s.svg', band_name, g_name));
-        
+
         try
             exportgraphics(fig34, fig34_out_png, 'Resolution', 600, 'BackgroundColor', 'white');
             saveas(fig34, fig34_out_svg);
@@ -2043,6 +2096,10 @@ end
 dest_list = 1; % Enforce Command Window logging for all downstream sections
 fprintf('\nAll Summary Tables printed and saved to: %s\n', summary_log_file);
 
+if isempty(raw_num_sig)
+    raw_num_sig = cfg.m;
+end
+num_sig = raw_num_sig;
 
 %% =========================================================================
 %% FIGURE 1A: EXPERIMENTAL PARADIGM (0–3.5 s)
@@ -2235,7 +2292,7 @@ for c_i = 1:length(cond_list)
 end
 
 all_topo_vals = [topo_vecs.P1(:); topo_vecs.P2_500(:); topo_vecs.P3_500(:); ...
-                 topo_vecs.P2_2000(:); topo_vecs.P3_missing(:)];
+    topo_vecs.P2_2000(:); topo_vecs.P3_missing(:)];
 max_topo   = max(abs(all_topo_vals), [], 'omitnan');
 c_lim_topo = [-max_topo, max_topo];
 
@@ -2332,21 +2389,21 @@ xticks(ax2, -0.2:0.2:1.0);
 xticklabels(ax2, {'-200', '0', '200', '400', '600', '800', '1000'});
 xlabel(ax2, 'Time after expected stimulus (ms)', 'FontSize', 22, 'FontWeight', 'bold');
 % Removed redundant colliding ylabel on ax2 since ax1 labels C3 amplitude for both shared-scale panels
-ylabel(ax2, ''); 
+ylabel(ax2, '');
 
 % ==================== 3 ROWS OF TOPOPLOTS ====================
 function plot_single_topo(vec, locs, clim_val, x, y, w, h, k, t_val, c_key, is_top)
-    ax_t = axes('Position', [x, y, w, h]);
-    topoplot(vec, locs, 'maplimits', clim_val, 'numcontour', 3, 'electrodes', 'on', ...
-        'style', 'map', 'shading', 'interp', 'colormap', parula(256));
-    colormap(ax_t, parula(256)); clim(ax_t, clim_val);
-    if is_top
-        title(ax_t, sprintf('%d ms', round(t_val*1000)), 'FontSize', 14, 'FontWeight', 'bold');
-    end
-    if k == 1
-        text(ax_t, -0.82, 0, strrep(c_key, '_', '-'), 'Rotation', 90, ...
-            'HorizontalAlignment', 'center', 'FontSize', 14, 'FontWeight', 'bold');
-    end
+ax_t = axes('Position', [x, y, w, h]);
+topoplot(vec, locs, 'maplimits', clim_val, 'numcontour', 3, 'electrodes', 'on', ...
+    'style', 'map', 'shading', 'interp', 'colormap', parula(256));
+colormap(ax_t, parula(256)); clim(ax_t, clim_val);
+if is_top
+    title(ax_t, sprintf('%d ms', round(t_val*1000)), 'FontSize', 14, 'FontWeight', 'bold');
+end
+if k == 1
+    text(ax_t, -0.82, 0, strrep(c_key, '_', '-'), 'Rotation', 90, ...
+        'HorizontalAlignment', 'center', 'FontSize', 14, 'FontWeight', 'bold');
+end
 end
 
 % Panel 1 Topoplots (Delivered): Cued (Row 1), P2_500 (Row 2), P3_500 (Row 3)
@@ -2398,152 +2455,14 @@ close(fig1B);
 warning(orig_warn_1B);
 
 %% =========================================================================
-%% LOCAL HELPER FUNCTIONS FOR FIGURE 1B WILCOXON BARS
-%% =========================================================================
-function ratio_erp = local_compute_evoked_ratio(erp_a, erp_b, smooth_win)
-    % Safely computes the smoothed Hilbert envelope ratio [nc x nt] without NaN propagation
-    erp_a_clean = double(erp_a);
-    erp_b_clean = double(erp_b);
-    erp_a_clean(~isfinite(erp_a_clean)) = 0;
-    erp_b_clean(~isfinite(erp_b_clean)) = 0;
-    
-    % Hilbert transform operates down columns (time = dim 1 after transpose)
-    env_a = abs(hilbert(erp_a_clean')); % [nt x nc]
-    env_b = abs(hilbert(erp_b_clean')); % [nt x nc]
-    
-    % Zero-phase moving-average smoothing (NaN-safe)
-    env_a_sm = movmean(env_a, smooth_win, 1, 'omitnan');
-    env_b_sm = movmean(env_b, smooth_win, 1, 'omitnan');
-    
-    % Robust floor to prevent 0/0 = NaN or Inf spikes
-    denom_floor = max(eps, 1e-6 * median(env_a_sm(:), 'omitnan'));
-    ratio_erp   = (env_b_sm ./ (env_a_sm + denom_floor))'; % Back to [nc x nt]
-end
-
-function sig_mask = apply_bh_fdr(p_vals, alpha_lvl, do_fdr)
-    p_vals = p_vals(:)';
-    if ~do_fdr
-        sig_mask = (p_vals < alpha_lvl);
-        return;
-    end
-    valid = ~isnan(p_vals);
-    p_sub = p_vals(valid);
-    m     = length(p_sub);
-    [p_sorted, ~] = sort(p_sub);
-    thresh_vec    = (1:m) * (alpha_lvl / m);
-     below_idx     = find(p_sorted <= thresh_vec, 1, 'last');
-    if isempty(below_idx)
-        sig_mask = false(size(p_vals));
-    else
-        p_crit   = p_sorted(below_idx);
-        sig_mask = (p_vals <= p_crit);
-    end
-end
-
-function clean_mask = filter_contiguous_runs(sig_mask, min_pts)
-    clean_mask = false(size(sig_mask));
-    d          = diff([0, double(sig_mask(:)'), 0]);
-    run_starts = find(d == 1);
-    run_ends   = find(d == -1) - 1;
-    for r = 1:length(run_starts)
-        if (run_ends(r) - run_starts(r) + 1) >= min_pts
-            clean_mask(run_starts(r):run_ends(r)) = true;
-        end
-    end
-end
-
-function draw_sig_bars(ax_h, t_vec, sig_mask, y_level, bar_col, lw)
-    d          = diff([0, double(sig_mask(:)'), 0]);
-    run_starts = find(d == 1);
-    run_ends   = find(d == -1) - 1;
-    for r = 1:length(run_starts)
-        t1 = t_vec(run_starts(r));
-        t2 = t_vec(run_ends(r));
-        plot(ax_h, [t1, t2], [y_level, y_level], '-', ...
-            'Color', bar_col, 'LineWidth', lw, 'HandleVisibility', 'off');
-    end
-end
-
-function [num_factors, map_values] = local_velicer_map(data)
-    % LOCAL_VELICER_MAP Determines the number of factors to retain using Velicer's (1976) MAP test.
-    %   data: [n_observations x p_channels] matrix
-    
-    data = double(data);
-    data = data(all(isfinite(data), 2), :); % Drop any rows with NaN/Inf
-    
-    R = corrcoef(data);
-    R = (R + R') / 2; % Enforce exact symmetry
-    p = size(R, 1);
-    
-    [V, D] = eig(R);
-    [evals, idx] = sort(real(diag(D)), 'descend');
-    V = real(V(:, idx));
-    evals = max(evals, 0);
-    
-    % Principal component loading matrix A = V * sqrt(D)
-    A = V * diag(sqrt(evals));
-    
-    map_values = nan(p, 1);
-    
-    % Step 0: Average squared off-diagonal correlation (0 factors partialled out)
-    R0 = R - diag(diag(R));
-    map_values(1) = sum(R0(:).^2) / (p * (p - 1));
-    
-    % Steps 1 to p-1: Partial out m components
-    for m = 1:(p - 1)
-        A_m = A(:, 1:m);
-        C_star = R - (A_m * A_m');
-        d = real(diag(C_star));
-        
-        % Stop if residual variance hits machine precision (e.g., rank-31 average-referenced EEG)
-        if any(d <= 1e-8)
-            break;
-        end
-        
-        inv_sqrt_d = diag(1 ./ sqrt(d));
-        R_star = inv_sqrt_d * C_star * inv_sqrt_d;
-        R_star = R_star - diag(diag(R_star)); % Zero out diagonal
-        map_values(m + 1) = sum(R_star(:).^2) / (p * (p - 1));
-    end
-    
-    [~, min_idx] = min(map_values, [], 'omitnan');
-    num_factors = max(1, min_idx - 1); % Convert 1-based index back to 0-based factor count
-end
-
-function q_vec = local_bh_fdr_vec(p_vec)
-    m = length(p_vec);
-    [p_sort, sort_idx] = sort(p_vec(:));
-    q_sort = p_sort .* (m ./ (1:m)');
-    for k_d = (m - 1):-1:1
-        q_sort(k_d) = min(q_sort(k_d), q_sort(k_d + 1));
-    end
-    q_vec = ones(size(p_vec));
-    q_vec(sort_idx) = min(1, q_sort);
-end
-
-function ratio_2D = local_compute_trial_ratio_2d(X_alpha_2D, X_beta_2D, smooth_win)
-    % Computes the per-trial smoothed Hilbert envelope ratio Beta/Alpha.
-    % Inputs: X_alpha_2D, X_beta_2D of size [nt x (nc * ntr)] (finite doubles).
-    env_a = abs(hilbert(double(X_alpha_2D)));
-    env_b = abs(hilbert(double(X_beta_2D)));
-    
-    % Zero-phase moving-average smoothing along time (dim 1)
-    env_a_sm = movmean(env_a, smooth_win, 1, 'omitnan');
-    env_b_sm = movmean(env_b, smooth_win, 1, 'omitnan');
-    
-    % Stronger floor (1e-3 of median) prevents single-trial alpha dips from creating huge ratio spikes
-    denom_floor = max(eps, 1e-3 * median(env_a_sm(:), 'omitnan'));
-    ratio_2D    = env_b_sm ./ (env_a_sm + denom_floor);
-end
-%% =========================================================================
 %% FIGURE 1C: MULTI-CHANNEL STACKED ERPs (1x5 LAYOUT, [-0.6, 1.0 s] WINDOW)
 %% =========================================================================
 fprintf('\nGenerating Figure 1C: Multi-Channel Stacked ERPs ([-0.6, 1.0 s], Trial Average +/- 1 SD)...\n');
 
-subj_to_plot = 1; 
+subj_to_plot = 1;
 
 plot_chan_labels = {'AF3', 'F3', 'FZ', 'FC5', 'FC1', 'T7', 'C3', 'Cz', ...
-                    'C4', 'T8', 'TP7', 'CP3', 'CP1', 'P5', 'P1', 'O1', 'Oz', 'O2'};
+    'C4', 'T8', 'TP7', 'CP3', 'CP1', 'P5', 'P1', 'O1', 'Oz', 'O2'};
 n_plot_chans = length(plot_chan_labels);
 
 time_win_sec = [-0.600, 1.000];
@@ -2577,7 +2496,7 @@ c_P3_null = [0.94, 0.75, 0.47];
 all_conds_1c = {'P1', 'P2_500', 'P3_500', 'P2_2000', 'P3_missing'};
 names_1c     = {'Cued', 'Unpred. 500', 'Rand. 500', 'Unpred. 2000', 'Rand. Null'};
 colors_1c    = {cond_colors('P1'), cond_colors('P2_500'), cond_colors('P3_500'), ...
-                cond_colors('P2_2000'), cond_colors('P3_missing')};
+    cond_colors('P2_2000'), cond_colors('P3_missing')};
 
 data_1c  = struct();
 all_stds = [];
@@ -2585,7 +2504,7 @@ all_p2p  = [];
 
 for col = 1:length(all_conds_1c)
     c_name = all_conds_1c{col};
-    
+
     if isnumeric(subj_to_plot)
         raw_mat   = data_all_conds.Raw.(c_name){subj_to_plot};
         sub_chans = raw_mat(chan_indices, time_mask, :);
@@ -2602,14 +2521,14 @@ for col = 1:length(all_conds_1c)
         m_stack = mean(subj_means, 3, 'omitnan');
         s_stack = std(subj_means, 0, 3, 'omitnan');
     end
-    
+
     if any(iLocalBase)
         m_stack = m_stack - mean(m_stack(:, iLocalBase), 2, 'omitnan');
     end
-    
+
     data_1c.(c_name).mean = m_stack;
     data_1c.(c_name).std  = s_stack;
-    
+
     all_stds = [all_stds; s_stack(:)];
     all_p2p  = [all_p2p; max(m_stack, [], 2) - min(m_stack, [], 2)];
 end
@@ -2619,7 +2538,7 @@ p90_erp = prctile(all_p2p(~isnan(all_p2p)), 90);
 if isempty(med_sd) || isnan(med_sd) || med_sd <= 0, med_sd = 8; end
 if isempty(p90_erp) || isnan(p90_erp) || p90_erp <= 0, p90_erp = 8; end
 
-chan_step = max(1.35 * med_sd, 1.40 * p90_erp); 
+chan_step = max(1.35 * med_sd, 1.40 * p90_erp);
 y_offsets = (n_plot_chans:-1:1)' * chan_step;
 
 fig1C = figure('Position', [50, 50, 2200, 1500], 'Color', 'w', ...
@@ -2630,27 +2549,27 @@ for col = 1:5
     c_name  = all_conds_1c{col};
     c_color = colors_1c{col};
     c_title = names_1c{col};
-    
+
     ax = nexttile(col); hold on; set(gca, 'FontSize', 22, 'LineWidth', 1.5);
     box off;
-    
+
     xline(-0.5, 'k--', 'LineWidth', 1.4, 'Alpha', 0.75, 'HandleVisibility', 'off');
-    
+
     if ismember(c_name, {'P1', 'P2_500', 'P3_500'})
         xline(0.0, 'Color', [0.15 0.65 0.25], 'LineStyle', '--', 'LineWidth', 1.5, 'HandleVisibility', 'off');
     else
         xline(0.0, 'Color', [0.45 0.45 0.45], 'LineStyle', ':', 'LineWidth', 1.4, 'HandleVisibility', 'off');
     end
-    
+
     m_mat = data_1c.(c_name).mean;
     s_mat = data_1c.(c_name).std;
-    
+
     t_fill = [t_plot, fliplr(t_plot)];
     for ch = 1:n_plot_chans
         base_y = y_offsets(ch);
         y_m    = m_mat(ch, :) + base_y;
         y_s    = min(s_mat(ch, :), 1.15 * chan_step);
-        
+
         fill(t_fill, [y_m + y_s, fliplr(y_m - y_s)], c_color, ...
             'FaceAlpha', 0.18, 'EdgeColor', 'none', 'HandleVisibility', 'off');
     end
@@ -2659,11 +2578,11 @@ for col = 1:5
         y_m    = m_mat(ch, :) + base_y;
         plot(t_plot, y_m, 'Color', c_color, 'LineWidth', 1.9);
     end
-    
+
     xlim([-0.6, 1.0]);
     xticks([-0.5, 0, 0.5, 1.0]);
     ylim([0, (n_plot_chans + 1) * chan_step]);
-    
+
     yticks(sort(y_offsets));
     if col == 1
         yticklabels(fliplr(plot_chan_labels));
@@ -2671,7 +2590,7 @@ for col = 1:5
     else
         yticklabels({});
     end
-    
+
     title(c_title, 'FontSize', 18, 'FontWeight', 'bold', 'Color', c_color);
     xlabel('Time (s)', 'FontSize', 18, 'FontWeight', 'bold');
     grid on; set(gca, 'XMinorGrid', 'off', 'YMinorGrid', 'off');
@@ -2688,7 +2607,7 @@ else
 end
 
 % -------------------------------------------------------------------------
-% 6. EXPORT 600 PPI PUBLICATION IMAGES (PNG + VECTOR SVG)
+% 6. EXPORT 600 PPI PUBLICATION IMAGES (PNG + VECTOR SVG)exportgraphics(
 % -------------------------------------------------------------------------
 % Changed destination from screening_fig_dir to output_path
 fig1C_out_png = fullfile(output_path, sprintf('Figure_1C_Stacked_Channels_%s_600ppi.png', out_tag));
@@ -2710,7 +2629,7 @@ close(fig1C);
 fprintf('\nGenerating Combined Figure 1C & 1D: 4-Row Spectral Topoplots (clim [-1, 1])...\n');
 
 % --- 1. DEFINE SLIDING WINDOWS & TIME CENTERS ---
-step_fig2    = 0.20; 
+step_fig2    = 0.20;
 win_starts_2 = -0.200 : step_fig2 : (1.000 - step_fig2); % [-0.2, 0.0, 0.2, 0.4, 0.6, 0.8]
 t_centers_2  = win_starts_2 + step_fig2 / 2;
 n_win_2      = length(win_starts_2); % Exactly 6 windows
@@ -2722,31 +2641,31 @@ n_subjs_2    = length(subjs_fig2);
 if ~exist('pow_groups', 'var') || ~isfield(pow_groups, 'P1')
     conds_fig2 = {'P1', 'P3_missing', 'P2_2000'};
     pow_groups = struct();
-    
+
     for c_i = 1:length(conds_fig2)
         c_name   = conds_fig2{c_i};
         pow_cell = cell(n_subjs_2, 3);
-        
+
         for s_i = 1:n_subjs_2
             s = subjs_fig2(s_i);
-            
+
             X_raw = data_all_conds.Raw.(c_name){s};
             X_a   = data_all_conds.Alpha.(c_name){s};
             X_b   = data_all_conds.Beta.(c_name){s};
             [nc, nt, ntr] = size(X_a);
-            
+
             valid_tr  = find(~isnan(squeeze(X_a(1, 1, :))));
             P_raw_win = nan(nc, n_win_2, length(valid_tr));
             P_a_win   = nan(nc, n_win_2, length(valid_tr));
             P_b_win   = nan(nc, n_win_2, length(valid_tr));
-            
+
             for tr_i = 1:length(valid_tr)
                 tr = valid_tr(tr_i);
-                
+
                 env_raw_sq = abs(hilbert(double(X_raw(:, :, tr))')).^2;
                 env_a_sq   = abs(hilbert(double(X_a(:, :, tr))')).^2;
                 env_b_sq   = abs(hilbert(double(X_b(:, :, tr))')).^2;
-                
+
                 for w = 1:n_win_2
                     w_mask = (time_s >= win_starts_2(w)) & (time_s < win_starts_2(w) + step_fig2);
                     P_raw_win(:, w, tr_i) = mean(env_raw_sq(w_mask, :), 1, 'omitnan')';
@@ -2754,7 +2673,7 @@ if ~exist('pow_groups', 'var') || ~isfield(pow_groups, 'P1')
                     P_b_win(:, w, tr_i)   = mean(env_b_sq(w_mask, :), 1, 'omitnan')';
                 end
             end
-            
+
             pow_cell{s_i, 1} = P_raw_win;
             pow_cell{s_i, 2} = P_a_win;
             pow_cell{s_i, 3} = P_b_win;
@@ -2764,7 +2683,7 @@ if ~exist('pow_groups', 'var') || ~isfield(pow_groups, 'P1')
 end
 
 % --- 3. RENDER COMBINED FIGURE 1C & 1D ---
-row_labels_1cd = {'Broadband', 'Alpha (8-12 Hz)', 'Beta (15-30 Hz)', 'Beta / Alpha'}; 
+row_labels_1cd = {'Broadband', 'Alpha (8-12 Hz)', 'Beta (15-30 Hz)', 'Beta / Alpha'};
 clim_1cd       = [-1.0, 1.0]; % Colorbar range [-1, 1]
 n_rows_1cd     = 4;
 n_cols_1cd     = n_win_2;
@@ -2780,22 +2699,22 @@ fprintf(fid_cap, 'SIGNIFICANT CHANNELS (p < 0.05) FOR FIGURE 1C & 1D CAPTION:\n=
 comparisons_1cd = {
     'P3_missing', 'Rand. Null',   '(Cued - Rand. Null) / Cued',   0.045, 0.390; % Left Panel (1C)
     'P2_2000',    'Unpred. 2000', '(Cued - Unpred. 2000) / Cued', 0.555, 0.390  % Right Panel (1D)
-};
+    };
 
 for panel_idx = 1:2
     comp_field  = comparisons_1cd{panel_idx, 1};
     comp_name   = comparisons_1cd{panel_idx, 2};
     x_start     = comparisons_1cd{panel_idx, 4};
     panel_w     = comparisons_1cd{panel_idx, 5};
-    
+
     pow_ref  = pow_groups.P1;
     pow_test = pow_groups.(comp_field);
-    
+
     fprintf(fid_cap, '\n--- Panel %s: Cued vs. %s ---\n', char('B' + panel_idx), comp_name);
-    
+
     cell_w = panel_w / n_cols_1cd;
     cell_h = 0.78 / n_rows_1cd;
-    
+
     for r = 1:n_rows_1cd
         for w = 1:n_cols_1cd
             subj_idx_mat = nan(cfg.num_ch, n_subjs_2);
@@ -2810,7 +2729,7 @@ for panel_idx = 1:2
                 end
                 subj_idx_mat(:, s_i) = (m_ref - m_test) ./ (abs(m_ref) + eps);
             end
-            
+
             mean_topo = mean(subj_idx_mat, 2, 'omitnan');
             p_chans   = ones(cfg.num_ch, 1);
             for ch = 1:cfg.num_ch
@@ -2824,10 +2743,10 @@ for panel_idx = 1:2
                 ch_names = strjoin({EEG.chanlocs(sig_ch).labels}, ', ');
                 fprintf(fid_cap, 'Row %d | %.1f to %.1fs: %s\n', r, win_starts_2(w), win_starts_2(w)+step_fig2, ch_names);
             end
-            
+
             ax_pos = [x_start + (w-1)*cell_w, 0.88 - r*cell_h, cell_w*0.92, cell_h*0.88];
             ax_t = axes('Position', ax_pos, 'Color', 'w'); %#ok<LAXES>
-            
+
             % Significant channels drawn as prominent black dots (marker size 22, linewidth 2)
             if ~isempty(sig_ch)
                 topoplot(mean_topo, EEG.chanlocs, 'maplimits', clim_1cd, ...
@@ -2841,14 +2760,14 @@ for panel_idx = 1:2
                 colormap(ax_t, parula(256)); clim(ax_t, clim_1cd);
             end
             colormap(ax_t, 'parula'); clim(ax_t, clim_1cd);
-            
+
             % Row labels on far left of Panel 1C
             if panel_idx == 1 && w == 1 && ~isempty(row_labels_1cd{r})
                 text(ax_t, -0.85, 0, row_labels_1cd{r}, 'Units', 'data', ...
                     'Rotation', 90, 'HorizontalAlignment', 'center', ...
                     'FontSize', 16, 'FontWeight', 'bold');
             end
-            
+
             % Time labels along the bottom row
             if r == n_rows_1cd
                 text(ax_t, 0, -0.72, sprintf('%.1f–%.1fs', win_starts_2(w), win_starts_2(w)+step_fig2), ...
@@ -2900,7 +2819,7 @@ close(fig1CD);
 %% FIGURE 2A (FORMERLY 3B): MULTI-BAND SCREE PLOT (NO VERTICAL LINES, LARGER LEGEND)
 %% =========================================================================
 fig2A = figure('Position', [100, 100, 1100, 750], 'Name', 'Figure 2A: Scree Plot', 'Color', 'w');
-hold on; 
+hold on;
 set(gca, 'FontSize', 20, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
 
 bands       = {'Raw', 'Alpha', 'Beta', 'BetaAlphaRatio'};
@@ -2912,9 +2831,9 @@ markers_2a  = {'o', 's', '^', 'd'};
 for b = 1:length(bands)
     if isfield(aggregate_spectra, bands{b})
         plot(1:cfg.num_ch, aggregate_spectra.(bands{b}), ...
-             'LineStyle', styles_2a{b}, 'Marker', markers_2a{b}, ...
-             'Color', colors_2a{b}, 'LineWidth', 2.8, 'MarkerSize', 9, ...
-             'MarkerFaceColor', colors_2a{b}, 'DisplayName', band_labels{b});
+            'LineStyle', styles_2a{b}, 'Marker', markers_2a{b}, ...
+            'Color', colors_2a{b}, 'LineWidth', 2.8, 'MarkerSize', 9, ...
+            'MarkerFaceColor', colors_2a{b}, 'DisplayName', band_labels{b});
     end
 end
 
@@ -2926,8 +2845,8 @@ xlabel('Number of Spatial Directions', 'FontSize', 22, 'FontWeight', 'bold');
 ylabel('Cumulative Variance Explained (%)', 'FontSize', 22, 'FontWeight', 'bold');
 
 % Enlarged legend, removed top title
-lgd = legend('Location', 'southeast', 'Box', 'off'); 
-lgd.FontSize = 24; 
+lgd = legend('Location', 'southeast', 'Box', 'off');
+lgd.FontSize = 24;
 grid on; box on;
 
 exportgraphics(fig2A, fullfile(output_path, 'Figure_2A_ScreePlot_600ppi.png'), 'Resolution', 600);
@@ -2935,116 +2854,113 @@ saveas(fig2A, fullfile(output_path, 'Figure_2A_ScreePlot.svg'));
 close(fig2A);
 
 %% =========================================================================
-%% NEW FIGURE 3B: SIGNIFICANT ALPHA (\xi_3) & BETA (\xi_2) TRAJECTORIES (+10 PT FONTS)
-%% (1 ROW x 2 COLUMNS: ALPHA \xi_3 LEFT | BETA \xi_2 RIGHT, INDEPENDENT COLORBARS)
+%% NEW FIGURE 3B: BROADBAND RAW (\xi_1) & BETA (\xi_1) TRAJECTORIES (+10 PT FONTS)
+% (1 ROW x 2 COLUMNS: RAW \xi_1 LEFT | BETA \xi_1 RIGHT, INDEPENDENT COLORBARS)
 %% =========================================================================
-fprintf('\nGenerating New Figure 3B: Significant Alpha (\\xi_3) and Beta (\\xi_2) Trajectories...\n');
+fprintf('\nGenerating New Figure 3B: Raw (\\xi_1) and Beta (\\xi_1) Trajectories...\n');
 orig_warn_3b = warning('off', 'all');
 
-alpha_group_dir = fullfile(output_path, 'group', 'Alpha', 'Universal_5D');
-beta_group_dir  = fullfile(output_path, 'group', 'Beta', 'Universal_5D');
-res_alpha_file  = fullfile(alpha_group_dir, 'results.mat');
-sim_alpha_file  = fullfile(alpha_group_dir, 'subj_subj_similarity.mat');
-res_beta_file   = fullfile(beta_group_dir, 'results.mat');
-sim_beta_file   = fullfile(beta_group_dir, 'subj_subj_similarity.mat');
+raw_group_dir  = fullfile(output_path, 'group', 'Raw', 'Universal_5D');
+beta_group_dir = fullfile(output_path, 'group', 'Beta', 'Universal_5D');
+res_raw_file   = fullfile(raw_group_dir, 'results.mat');
+sim_raw_file   = fullfile(raw_group_dir, 'subj_subj_similarity.mat');
+res_beta_file  = fullfile(beta_group_dir, 'results.mat');
+sim_beta_file  = fullfile(beta_group_dir, 'subj_subj_similarity.mat');
 
-if exist(res_alpha_file, 'file') && exist(sim_alpha_file, 'file') && ...
-   exist(res_beta_file, 'file') && exist(sim_beta_file, 'file')
-    
-    % Load Alpha data
-    res_a = load(res_alpha_file, 'traj_splits', 'valid_retained_subjs');
-    sim_a = load(sim_alpha_file, 'Xi_aligned');
-    subjs_a = res_a.valid_retained_subjs;
-    
-    subj_traj_a = squeeze(mean(res_a.traj_splits, 4, 'omitnan'));
-    grp_mean_a  = squeeze(mean(subj_traj_a(:, :, :, subjs_a), 4, 'omitnan'));
-    grp_sem_a   = squeeze(std(subj_traj_a(:, :, :, subjs_a), 0, 4, 'omitnan')) ./ sqrt(length(subjs_a));
-    
-    Xi_bar_a = mean(sim_a.Xi_aligned(:, :, subjs_a), 3, 'omitnan');
-    Xi_bar_a = Xi_bar_a ./ vecnorm(Xi_bar_a);
-    
+if exist(res_raw_file, 'file') && exist(sim_raw_file, 'file') && ...
+        exist(res_beta_file, 'file') && exist(sim_beta_file, 'file')
+
+    % Load Raw data
+    res_r   = load(res_raw_file, 'traj_splits', 'valid_retained_subjs');
+    sim_r   = load(sim_raw_file, 'Xi_aligned');
+    subjs_r = res_r.valid_retained_subjs;
+
+    subj_traj_r = squeeze(mean(res_r.traj_splits, 4, 'omitnan'));
+    grp_mean_r  = squeeze(mean(subj_traj_r(:, :, :, subjs_r), 4, 'omitnan'));
+    grp_sem_r   = squeeze(std(subj_traj_r(:, :, :, subjs_r), 0, 4, 'omitnan')) ./ sqrt(length(subjs_r));
+
+    Xi_bar_r = mean(sim_r.Xi_aligned(:, :, subjs_r), 3, 'omitnan');
+    Xi_bar_r = Xi_bar_r ./ vecnorm(Xi_bar_r);
+
     % Load Beta data
-    res_b = load(res_beta_file, 'traj_splits', 'valid_retained_subjs');
-    sim_b = load(sim_beta_file, 'Xi_aligned');
+    res_b   = load(res_beta_file, 'traj_splits', 'valid_retained_subjs');
+    sim_b   = load(sim_beta_file, 'Xi_aligned');
     subjs_b = res_b.valid_retained_subjs;
-    
+
     subj_traj_b = squeeze(mean(res_b.traj_splits, 4, 'omitnan'));
     grp_mean_b  = squeeze(mean(subj_traj_b(:, :, :, subjs_b), 4, 'omitnan'));
     grp_sem_b   = squeeze(std(subj_traj_b(:, :, :, subjs_b), 0, 4, 'omitnan')) ./ sqrt(length(subjs_b));
-    
+
     Xi_bar_b = mean(sim_b.Xi_aligned(:, :, subjs_b), 3, 'omitnan');
     Xi_bar_b = Xi_bar_b ./ vecnorm(Xi_bar_b);
-    
-    % 1 significant example direction per band:
-    % Col 1: Alpha Direction 3 (\xi_3) | Col 2: Beta Direction 2 (\xi_2)
-    col_bands = {'Alpha', 'Beta'};
-    col_dirs  = [min(3, size(Xi_bar_a, 2)), min(2, size(Xi_bar_b, 2))];
-    
+
+    % Direction 1 (\xi_1) for both Raw (left) and Beta (right)
+    col_dirs = [min(1, size(Xi_bar_r, 2)), min(1, size(Xi_bar_b, 2))];
+
     topo_idx_3b    = find(time_s >= 0.2 & time_s <= 0.8);
     time_mask_zoom = (t_centers >= -0.1 & t_centers <= 1.0);
-    
-    % --- RENDER 1x2 FIGURE 3B (Height increased to 600 px for +10 pt fonts) ---
+
     % --- RENDER 1x2 FIGURE 3B (Locked 28:7 Aspect Ratio for both PNG & Vector SVG) ---
     fig3B_new = figure('Units', 'pixels', 'Position', [40, 80, 2800, 700], ...
-        'Name', 'Figure 3B: Significant Alpha and Beta Trajectories', ...
+        'Name', 'Figure 3B: Raw and Beta Direction 1 Trajectories', ...
         'Color', 'w', 'Visible', 'off', ...
         'PaperUnits', 'inches', 'PaperSize', [28, 7], ...
         'PaperPosition', [0, 0, 28, 7], 'PaperPositionMode', 'manual');
-    
+
     y_row        = 0.22; % Extra bottom headroom for 38 pt 'Time (s)' and 36 pt ticks
     h_row        = 0.62;
-    col_x_starts = [0.020, 0.515]; 
-    
+    col_x_starts = [0.020, 0.515];
+
     for c_col = 1:2
         k_dir  = col_dirs(c_col);
         x_base = col_x_starts(c_col);
-        
+
         if c_col == 1
-            grp_m = grp_mean_a; grp_se = grp_sem_a;
-            Xi_bar  = Xi_bar_a;
-            erp_ref = mean(cat(3, data_all_conds.Alpha.P1{subjs_a}), 3, 'omitnan');
-            panel_title = sprintf('Alpha (8–12 Hz) — \\xi_%d', k_dir);
+            grp_m = grp_mean_r; grp_se = grp_sem_r;
+            Xi_bar  = Xi_bar_r;
+            erp_ref = mean(cat(3, data_all_conds.Raw.P1{subjs_r}), 3, 'omitnan');
+            panel_title = sprintf('Broadband Raw — \\xi_%d', k_dir);
         else
             grp_m = grp_mean_b; grp_se = grp_sem_b;
             Xi_bar  = Xi_bar_b;
             erp_ref = mean(cat(3, data_all_conds.Beta.P1{subjs_b}), 3, 'omitnan');
             panel_title = sprintf('Beta (15–30 Hz) — \\xi_%d', k_dir);
         end
-        
+
         % Compute panel-specific topoplot vector & independent symmetric color range
         xi_curr   = Xi_bar(:, k_dir);
         topo_vec  = xi_curr * mean(xi_curr' * erp_ref(:, topo_idx_3b), 2, 'omitnan');
         max_c     = max(abs(topo_vec), [], 'omitnan');
         if isempty(max_c) || isnan(max_c) || max_c <= 0, max_c = 1e-3; end
         local_clim = [-max_c, max_c];
-        
+
         % Representative Topoplot with Independent Color Range
         ax_t3b = axes('Position', [x_base, y_row, 0.085, h_row], 'Color', 'w');
         topoplot(topo_vec, EEG.chanlocs, 'maplimits', local_clim, ...
             'electrodes', 'on', 'style', 'map', 'shading', 'interp', 'colormap', parula(256));
         colormap(ax_t3b, parula(256)); clim(ax_t3b, local_clim);
-        
+
         % Direction label on TOP of the topoplot (+10 pt -> 34 pt)
         text(ax_t3b, 0, 0.72, sprintf('\\xi_%d', k_dir), 'FontSize', 34, ...
             'FontWeight', 'bold', 'HorizontalAlignment', 'center', ...
             'VerticalAlignment', 'bottom', 'Clipping', 'off');
-        
+
         % Colorbar (+10 pt -> 34 pt)
         cb_3b = colorbar(ax_t3b, 'Position', [x_base + 0.090, y_row + 0.06, 0.010, h_row - 0.12]);
         cb_3b.Limits = local_clim;
         cb_3b.FontSize = 34;
         cb_3b.FontWeight = 'bold';
-        
+
         % Trajectory Subplot (+10 pt -> 36 pt ticks, 37 pt ylabel, 38 pt xlabel, 32 pt title, 26 pt legend)
         ax_tr3b = axes('Position', [x_base + 0.195, y_row, 0.255, h_row], 'Color', 'w');
         hold(ax_tr3b, 'on');
         set(ax_tr3b, 'FontSize', 36, 'FontWeight', 'bold', 'LineWidth', 1.4, 'TickDir', 'out', 'Color', 'w');
         xline(ax_tr3b, 0, 'k--', 'LineWidth', 1.4, 'HandleVisibility', 'off');
-        
+
         zoom_up = grp_m([1,2,3], k_dir, time_mask_zoom) + grp_se([1,2,3], k_dir, time_mask_zoom);
         max_y   = max(zoom_up(:), [], 'omitnan') * 1.18;
         if isempty(max_y) || ~isfinite(max_y) || max_y <= 0, max_y = 5; end
-        
+
         for c_cell = {'P1', 'P2_500', 'P3_500'}
             c_str = c_cell{1};
             c_idx = find(strcmp(cfg.all_conds, c_str));
@@ -3055,32 +2971,32 @@ if exist(res_alpha_file, 'file') && exist(sim_alpha_file, 'file') && ...
             plot(ax_tr3b, t_centers, y_val, 'Color', cond_colors(c_str), ...
                 'LineStyle', '-', 'LineWidth', 2.5, 'DisplayName', clean_name(c_str));
         end
-        
+
         xlim(ax_tr3b, [-0.1, 1.0]); ylim(ax_tr3b, [0, max_y]);
         xticks(ax_tr3b, 0:0.2:1.0);
         ylabel(ax_tr3b, 'Projected Variance', 'FontSize', 37, 'FontWeight', 'bold');
         xlabel(ax_tr3b, 'Time (s)', 'FontSize', 38, 'FontWeight', 'bold');
         title(ax_tr3b, panel_title, 'FontSize', 32, 'FontWeight', 'bold');
-        
+
         if c_col == 1
             legend(ax_tr3b, 'Location', 'northeast', 'Box', 'off', 'FontSize', 26);
         end
         grid(ax_tr3b, 'on');
     end
-    
+
     all_ax_3b = findall(fig3B_new, 'type', 'axes');
     for a = 1:length(all_ax_3b), colormap(all_ax_3b(a), parula(256)); end
     set(fig3B_new, 'Color', 'w', 'InvertHardcopy', 'off');
-    
+
     % Re-enforce paper dimensions right before export in case topoplot modified figure properties
     set(fig3B_new, 'PaperUnits', 'inches', 'PaperSize', [28, 7], ...
         'PaperPosition', [0, 0, 28, 7], 'PaperPositionMode', 'manual');
-    
-    save_3b_new = fullfile(output_path, 'Figure_3B_Alpha_Beta_Trajectories');
+
+    save_3b_new = fullfile(output_path, 'Figure_3B_Raw_Beta_Xi1_Trajectories');
     exportgraphics(fig3B_new, [save_3b_new, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
-    
+
     % Export SVG using print with locked PaperPosition so width is never squished
-    print(fig3B_new, [save_3b_new, '.svg'], '-dsvg', '-vector');
+    exportgraphics(fig3B_new, [save_3b_new, '.svg'], 'ContentType', 'vector');
     close(fig3B_new);
 end
 warning(orig_warn_3b);
@@ -3092,7 +3008,9 @@ fprintf('\nGenerating Figure 3C: Per-Direction Delta Latency Violin Plots (+15 p
 
 plot_bands  = {'Raw', 'Alpha', 'Beta', 'BetaAlphaRatio'};
 band_titles = {'Broadband Raw', 'Alpha (8–12 Hz)', 'Beta (15–30 Hz)', 'Beta/Alpha Ratio'};
-raw_num_sig = min(3, cfg.m);
+if ~exist('raw_num_sig', 'var') || isempty(raw_num_sig)
+    raw_num_sig = cfg.m;
+end
 
 % Locked 26:7.5 Aspect Ratio (2600 x 750 px) for both PNG & Vector SVG
 fig3C = figure('Units', 'pixels', 'Position', [30, 60, 2200, 900], ...
@@ -3103,13 +3021,13 @@ fig3C = figure('Units', 'pixels', 'Position', [30, 60, 2200, 900], ...
 tiledlayout(1, 4, 'TileSpacing', 'compact', 'Padding', 'normal');
 
 % Compare the two delivered uncertain conditions against Cued baseline (0 ms)
-active_conds = {'P2_500', 'P3_500'}; 
+active_conds = {'P2_500', 'P3_500'};
 dx_offset    = [-0.18, +0.18]; % Horizontal offset for Unpred. 500 (left) and Rand. 500 (right)
 violin_hw    = 0.14;           % Half-width of each individual violin
 
 for b = 1:length(plot_bands)
     b_name = plot_bands{b};
-    
+
     % Retrieve [5 conds x 5 dirs x 12 subjs] array
     if isfield(aggregate_lat, b_name) && isfield(aggregate_lat.(b_name).cohort(1), 'subj_dir_data')
         lat_3d = aggregate_lat.(b_name).cohort(1).subj_dir_data;
@@ -3117,33 +3035,39 @@ for b = 1:length(plot_bands)
         lat_3d = repmat(aggregate_lat.(b_name).cohort(1).subj_data, [1, 1, cfg.m]);
         lat_3d = permute(lat_3d, [1, 3, 2]);
     end
-    
+
     ax = nexttile; hold(ax, 'on');
     % Axes ticks increased by +15 pt (18 -> 33 pt)
     set(ax, 'FontSize', 33, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
-    
+
     % Cued reference line (0 ms)
     h_base = yline(ax, 0, 'k--', 'LineWidth', 1.8, 'DisplayName', 'Cued Baseline (0 ms)');
-    
+
     % Subtle vertical dividers between the 3 spatial directions
     for k_div = 1:(raw_num_sig - 1)
         xline(ax, k_div + 0.5, ':', 'Color', [0.82 0.82 0.82], 'LineWidth', 1.2, 'HandleVisibility', 'off');
     end
-    
+
     h_cond_lgd = gobjects(1, 2);
-    
-    % Loop strictly across the 3 significant directions
-    for k = 1:raw_num_sig
+
+    if isfield(conserved_dirs_by_band, b_name)
+        b_dirs = conserved_dirs_by_band.(b_name);
+    else
+        b_dirs = 1:raw_num_sig;
+    end
+
+    % Loop strictly across this band's conserved direction(s)
+    for k = b_dirs
         for i = 1:2
             c_key = active_conds{i};
             c_idx = find(strcmp(cfg.all_conds, c_key));
             col_c = cond_colors(c_key);
             x_pos = k + dx_offset(i);
-            
+
             pts_12 = squeeze(lat_3d(c_idx, k, :));
             pts_12 = pts_12(~isnan(pts_12));
             if isempty(pts_12), continue; end
-            
+
             % Draw Smooth Symmetric Violin Envelope
             if length(pts_12) > 2 && std(pts_12) > 0
                 y_min_v = max(-148, min(pts_12) - 10);
@@ -3159,7 +3083,7 @@ for b = 1:length(plot_bands)
                     if k == 1, h_cond_lgd(i) = h_patch; else, h_patch.HandleVisibility = 'off'; end
                 end
             end
-            
+
             % Overlay 12 Subject Points Inside the Violin
             rng(100 * b + 10 * k + i);
             x_jit = x_pos + (rand(size(pts_12)) - 0.5) * (violin_hw * 0.85);
@@ -3171,7 +3095,7 @@ for b = 1:length(plot_bands)
             else
                 h_sc.HandleVisibility = 'off';
             end
-            
+
             % Mean & SEM Bars
             m_val  = mean(pts_12, 'omitnan');
             se_val = std(pts_12, 0, 'omitnan') / sqrt(length(pts_12));
@@ -3179,32 +3103,32 @@ for b = 1:length(plot_bands)
                 'k-', 'LineWidth', 2.8, 'HandleVisibility', 'off');
             errorbar(ax, x_pos, m_val, se_val, 'k', 'LineStyle', 'none', ...
                 'LineWidth', 1.8, 'CapSize', 4, 'HandleVisibility', 'off');
-            
+
             % Two-tailed Wilcoxon Signed-Rank Test vs. 0 ms
             p_val = signrank(pts_12, 0, 'tail', 'both');
-            
+
             if p_val < 0.05
                 star = '*'; if p_val < 0.01, star = '**'; end; if p_val < 0.001, star = '***'; end
                 by_base  = 120 + (i - 1) * 11;
                 by_tick  = by_base - 8;
                 bx_left  = x_pos - violin_hw * 0.95;
                 bx_right = x_pos + violin_hw * 0.95;
-                
+
                 plot(ax, [bx_left, bx_left, bx_right, bx_right], ...
-                         [by_tick, by_base, by_base, by_tick], ...
-                         'k-', 'LineWidth', 2.5, 'HandleVisibility', 'off');
+                    [by_tick, by_base, by_base, by_tick], ...
+                    'k-', 'LineWidth', 2.5, 'HandleVisibility', 'off');
                 text(ax, x_pos, by_base + 1, star, 'FontSize', 41, 'FontWeight', 'bold', ...
                     'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', 'Color', 'k');
             end
         end
     end
-    
+
     xlim(ax, [0.4, raw_num_sig + 0.6]); ylim(ax, [-150, 150]);
     xticks(ax, 1:raw_num_sig);
     xticklabels(ax, arrayfun(@(d) sprintf('\\xi_%d', d), 1:raw_num_sig, 'UniformOutput', false));
     xtickangle(ax, 0);
     xlabel(ax, 'Spatial Direction', 'FontSize', 30, 'FontWeight', 'bold');
-    
+
     title(ax, band_titles{b}, 'FontSize', 33, 'FontWeight', 'bold');
     if b == 1
         ylabel(ax, '\Delta Latency vs. Cued (ms)', 'FontSize', 37, 'FontWeight', 'bold');
@@ -3213,7 +3137,7 @@ for b = 1:length(plot_bands)
     end
     grid(ax, 'on');
     box(ax, 'off');
-    
+
     if b == 4
         lgd = legend(ax, [h_cond_lgd(1), h_cond_lgd(2), h_base], ...
             {'Unpred. 500', 'Rand. 500', 'Cued (0 ms)'}, ...
@@ -3230,7 +3154,7 @@ set(fig3C, 'PaperUnits', 'inches', 'PaperSize', [22, 9], ...
 fig3C_lat_png = fullfile(output_path, 'Figure_3C_PerDirection_Latency_Violin_600ppi.png');
 fig3C_lat_svg = fullfile(output_path, 'Figure_3C_PerDirection_Latency_Violin.svg');
 exportgraphics(fig3C, fig3C_lat_png, 'Resolution', 600, 'BackgroundColor', 'white');
-print(fig3C, fig3C_lat_svg, '-dsvg', '-vector');
+exportgraphics(fig3C, fig3C_lat_svg, 'ContentType', 'vector');
 close(fig3C);
 
 %% =========================================================================
@@ -3250,7 +3174,7 @@ for g_chk = 1:length(subj_group_names)
         if isfield(aggregate_log_r, b_name) && length(aggregate_log_r.(b_name).cohort) >= g_chk
             m_val  = aggregate_log_r.(b_name).cohort(g_chk).mean(:, 1:raw_num_sig);
             se_val = aggregate_log_r.(b_name).cohort(g_chk).se(:, 1:raw_num_sig);
-            all_y_4a = [all_y_4a; m_val(:) + se_val(:); m_val(:) - se_val(:)]; 
+            all_y_4a = [all_y_4a; m_val(:) + se_val(:); m_val(:) - se_val(:)];
         end
     end
 end
@@ -3261,43 +3185,43 @@ star_offset = (global_4a_ymax - global_4a_ymin) * 0.035;
 
 for g = 1:length(subj_group_names)
     cohort_str = strrep(subj_group_names{g}, '_', ' ');
-    
+
     % Canvas sized for 3 rows x 2 columns (1650 px wide x 1400 px tall)
     fig4A_comb = figure('Position', [100, 40, 1650, 1400], ...
         'Name', sprintf('Figure 4A: Unified Subspace Redistribution — %s', cohort_str), ...
         'Color', 'w', 'Visible', 'off');
     tiledlayout(3, 2, 'TileSpacing', 'compact', 'Padding', 'normal');
-    
+
     for r_idx = 1:3
         b_name  = bands_4a{r_idx};
         b_title = band_titles_4a{r_idx};
-        
+
         has_band_data = isfield(aggregate_log_r, b_name) && length(aggregate_log_r.(b_name).cohort) >= g;
         if has_band_data
             grp_m  = aggregate_log_r.(b_name).cohort(g).mean;
             grp_se = aggregate_log_r.(b_name).cohort(g).se;
         end
-        
+
         % =================================================================
         % COLUMN 1: STIMULUS DELIVERED (Unpred. 500 vs. Rand. 500)
         % =================================================================
         ax_del = nexttile; hold(ax_del, 'on');
         set(ax_del, 'FontSize', 20, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
         yline(ax_del, 0, 'k-', 'LineWidth', 2, 'HandleVisibility', 'off');
-        
+
         if has_band_data
             for i = 1:length(cfg.group_A)
                 c_key = cfg.group_A{i};
                 c_idx = find(strcmp(cfg.all_conds, c_key));
                 if isempty(c_idx), continue; end
-                
+
                 x_jitter = (1:raw_num_sig) + (i - 1.5) * 0.12;
                 col_c    = cond_colors(c_key);
-                
+
                 errorbar(ax_del, x_jitter, grp_m(c_idx, 1:raw_num_sig), grp_se(c_idx, 1:raw_num_sig), ...
                     'LineStyle', '-', 'Marker', 'o', 'Color', col_c, 'LineWidth', 2.8, ...
                     'MarkerSize', 10, 'MarkerFaceColor', col_c, 'DisplayName', clean_name(c_key));
-                
+
                 % Subject-level TWO-TAILED Wilcoxon Signed-Rank Test vs. 0 (Cued baseline)
                 if isfield(aggregate_log_r.(b_name).cohort(g), 'subj_data')
                     s_data = aggregate_log_r.(b_name).cohort(g).subj_data;
@@ -3309,7 +3233,7 @@ for g = 1:length(subj_group_names)
                             p_dirs(k) = signrank(dist, 0, 'tail', 'both');
                         end
                     end
-                    
+
                     % Benjamini-Hochberg FDR across the num_sig = 3 directions
                     [p_sort, sort_idx] = sort(p_dirs);
                     q_sort = p_sort .* (num_sig ./ (1:num_sig));
@@ -3318,7 +3242,7 @@ for g = 1:length(subj_group_names)
                     end
                     q_dirs = ones(1, num_sig);
                     q_dirs(sort_idx) = min(1, q_sort);
-                    
+
                     % Choose p_dirs(k) for uncorrected stars, or q_dirs(k) for FDR-corrected stars:
                     for k = 1:num_sig
                         stat_val = p_dirs(k); % <--- Change to q_dirs(k) if you want FDR-corrected asterisks
@@ -3333,12 +3257,12 @@ for g = 1:length(subj_group_names)
                 end
             end
         end
-        
+
         grid(ax_del, 'on'); xlim(ax_del, [0.5, raw_num_sig + 0.5]); xticks(ax_del, 1:raw_num_sig);
         ylim(ax_del, [global_4a_ymin, global_4a_ymax]);
         ylabel(ax_del, 'log(r_i) \pm SEM', 'FontSize', 22, 'FontWeight', 'bold');
         title(ax_del, sprintf('%s — Delivered', b_title), 'FontSize', 21, 'FontWeight', 'bold');
-        
+
         if r_idx == 1
             legend(ax_del, 'Location', 'best', 'Box', 'on', 'FontSize', 15);
         end
@@ -3348,27 +3272,27 @@ for g = 1:length(subj_group_names)
             xticklabels(ax_del, arrayfun(@(d) sprintf('\\xi_%d', d), 1:raw_num_sig, 'UniformOutput', false));
             xlabel(ax_del, 'Spatial Direction', 'FontSize', 22, 'FontWeight', 'bold');
         end
-        
+
         % =================================================================
         % COLUMN 2: STIMULUS OMITTED / DELAYED (Unpred. 2000 vs. Rand. Null)
         % =================================================================
         ax_om = nexttile; hold(ax_om, 'on');
         set(ax_om, 'FontSize', 20, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
         yline(ax_om, 0, 'k-', 'LineWidth', 2, 'HandleVisibility', 'off');
-        
+
         if has_band_data
             for i = 1:length(cfg.group_B)
                 c_key = cfg.group_B{i};
                 c_idx = find(strcmp(cfg.all_conds, c_key));
                 if isempty(c_idx), continue; end
-                
+
                 x_jitter = (1:raw_num_sig) + (i - 1.5) * 0.12;
                 col_c    = cond_colors(c_key);
-                
+
                 errorbar(ax_om, x_jitter, grp_m(c_idx, 1:raw_num_sig), grp_se(c_idx, 1:raw_num_sig), ...
                     'LineStyle', '-', 'Marker', 's', 'Color', col_c, 'LineWidth', 2.8, ...
                     'MarkerSize', 10, 'MarkerFaceColor', col_c, 'DisplayName', clean_name(c_key));
-                
+
                 % Subject-level TWO-TAILED Wilcoxon Signed-Rank Test vs. 0 (Cued baseline)
                 if isfield(aggregate_log_r.(b_name).cohort(g), 'subj_data')
                     s_data = aggregate_log_r.(b_name).cohort(g).subj_data;
@@ -3380,7 +3304,7 @@ for g = 1:length(subj_group_names)
                             p_dirs(k) = signrank(dist, 0, 'tail', 'both');
                         end
                     end
-                    
+
                     % Benjamini-Hochberg FDR across the num_sig = 3 directions
                     [p_sort, sort_idx] = sort(p_dirs);
                     q_sort = p_sort .* (num_sig ./ (1:num_sig));
@@ -3389,7 +3313,7 @@ for g = 1:length(subj_group_names)
                     end
                     q_dirs = ones(1, num_sig);
                     q_dirs(sort_idx) = min(1, q_sort);
-                    
+
                     % Choose p_dirs(k) for uncorrected stars, or q_dirs(k) for FDR-corrected stars:
                     for k = 1:num_sig
                         stat_val = p_dirs(k); % <--- Change to q_dirs(k) if you want FDR-corrected asterisks
@@ -3404,11 +3328,11 @@ for g = 1:length(subj_group_names)
                 end
             end
         end
-        
+
         grid(ax_om, 'on'); xlim(ax_om, [0.5, raw_num_sig + 0.5]); xticks(ax_om, 1:raw_num_sig);
         ylim(ax_om, [global_4a_ymin, global_4a_ymax]);
         title(ax_om, sprintf('%s — Omitted / Delayed', b_title), 'FontSize', 21, 'FontWeight', 'bold');
-        
+
         if r_idx == 1
             legend(ax_om, 'Location', 'best', 'Box', 'on', 'FontSize', 15);
         end
@@ -3419,11 +3343,11 @@ for g = 1:length(subj_group_names)
             xlabel(ax_om, 'Spatial Direction', 'FontSize', 22, 'FontWeight', 'bold');
         end
     end
-    
+
     set(fig4A_comb, 'Color', 'w', 'InvertHardcopy', 'off');
-    
+
     save_file_4a = fullfile(output_path, sprintf('Figure_4A_Unified_LogR_%s', fig_tags{g}));
-    try 
+    try
         exportgraphics(fig4A_comb, [save_file_4a, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
         saveas(fig4A_comb, [save_file_4a, '.svg']);
         fprintf('  -> Successfully saved Unified Figure 4A: %s\n', [save_file_4a, '.png']);
@@ -3471,23 +3395,23 @@ violin_hw_4a = 0.14;           % Half-width of each individual violin
 
 for g = 1:length(subj_group_names)
     cohort_str = strrep(subj_group_names{g}, '_', ' ');
-    
+
     % Canvas sized for 3 rows x 2 columns (1650 px wide x 1400 px tall)
     fig4A_comb = figure('Position', [100, 40, 1750, 1400], ...
         'Name', sprintf('Figure 4A: Unified Subspace Redistribution Violins — %s', cohort_str), ...
         'Color', 'w', 'Visible', 'off');
     tiledlayout(3, 2, 'TileSpacing', 'compact', 'Padding', 'normal');
-    
+
     for r_idx = 1:3
         b_name  = bands_4a{r_idx};
         b_title = band_titles_4a{r_idx};
         has_band_data = isfield(aggregate_log_r, b_name) && ...
-                        length(aggregate_log_r.(b_name).cohort) >= g && ...
-                        isfield(aggregate_log_r.(b_name).cohort(g), 'subj_data');
+            length(aggregate_log_r.(b_name).cohort) >= g && ...
+            isfield(aggregate_log_r.(b_name).cohort(g), 'subj_data');
         if has_band_data
             s_data = aggregate_log_r.(b_name).cohort(g).subj_data; % [nConds x m x nSubjs]
         end
-        
+
         for col_idx = 1:2
             if col_idx == 1
                 cond_group  = cfg.group_A; % {'P2_500', 'P3_500'}
@@ -3496,40 +3420,40 @@ for g = 1:length(subj_group_names)
                 cond_group  = cfg.group_B; % {'P2_2000', 'P3_missing'}
                 panel_label = sprintf('%s — Omitted / Delayed', b_title);
             end
-            
+
             ax_curr = nexttile; hold(ax_curr, 'on');
             set(ax_curr, 'FontSize', 20, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
-            
+
             % Cued reference line (log(r) = 0)
             h_base_4a = yline(ax_curr, 0, 'k--', 'LineWidth', 2.0, 'DisplayName', 'Cued Baseline (0)');
-            
+
             % Subtle vertical dividers between spatial directions
             for k_div = 1:(raw_num_sig - 1)
                 xline(ax_curr, k_div + 0.5, ':', 'Color', [0.82 0.82 0.82], 'LineWidth', 1.2, 'HandleVisibility', 'off');
             end
-            
+
             h_lgd_4a = gobjects(1, length(cond_group));
-            
+
             if has_band_data
                 for i = 1:length(cond_group)
                     c_key = cond_group{i};
                     c_idx = find(strcmp(cfg.all_conds, c_key));
                     if isempty(c_idx), continue; end
                     col_c = cond_colors(c_key);
-                    
+
                     p_dirs   = ones(1, raw_num_sig);
                     y_top_k  = zeros(1, raw_num_sig);
-                    
+
                     for k = 1:raw_num_sig
                         x_pos = k + dx_offset_4a(i);
                         pts   = squeeze(s_data(c_idx, k, :));
                         pts   = pts(isfinite(pts));
                         if isempty(pts), continue; end
-                        
+
                         m_val  = mean(pts, 'omitnan');
                         se_val = std(pts, 0, 'omitnan') / sqrt(length(pts));
                         y_top_k(k) = max(pts);
-                        
+
                         % 1. Draw Smooth Symmetric Violin Envelope
                         if length(pts) > 2 && std(pts) > 1e-4
                             [f_dens, y_eval_v] = ksdensity(pts);
@@ -3537,7 +3461,7 @@ for g = 1:length(subj_group_names)
                             valid_v  = (y_eval_v >= global_4a_ymin * 0.96) & (y_eval_v <= 1.12);
                             f_dens   = f_dens(valid_v);
                             y_eval_v = y_eval_v(valid_v);
-                            
+
                             if ~isempty(f_dens) && max(f_dens) > 0
                                 f_norm = (f_dens / max(f_dens)) * violin_hw_4a;
                                 h_patch = fill(ax_curr, [x_pos - f_norm, fliplr(x_pos + f_norm)], ...
@@ -3555,7 +3479,7 @@ for g = 1:length(subj_group_names)
                                 end
                             end
                         end
-                        
+
                         % 2. Overlay 12 Individual Participant Dots Inside the Violin
                         rng(700 * r_idx + 100 * col_idx + 10 * k + i);
                         x_jit = x_pos + (rand(size(pts)) - 0.5) * (violin_hw_4a * 0.80);
@@ -3567,19 +3491,19 @@ for g = 1:length(subj_group_names)
                         else
                             h_sc.HandleVisibility = 'off';
                         end
-                        
+
                         % 3. Horizontal Mean Bar & Vertical SEM Error Bar
                         plot(ax_curr, [x_pos - violin_hw_4a*0.75, x_pos + violin_hw_4a*0.75], ...
                             [m_val, m_val], 'k-', 'LineWidth', 2.8, 'HandleVisibility', 'off');
                         errorbar(ax_curr, x_pos, m_val, se_val, 'k', ...
                             'LineStyle', 'none', 'LineWidth', 1.8, 'CapSize', 4, 'HandleVisibility', 'off');
-                        
+
                         % 4. Two-Tailed Wilcoxon Signed-Rank Test vs. 0
                         if length(pts) > 1
                             p_dirs(k) = signrank(pts, 0, 'tail', 'both');
                         end
                     end
-                    
+
                     % Benjamini-Hochberg FDR across the raw_num_sig = 3 directions
                     [p_sort, sort_idx] = sort(p_dirs);
                     q_sort = p_sort .* (raw_num_sig ./ (1:raw_num_sig));
@@ -3588,35 +3512,35 @@ for g = 1:length(subj_group_names)
                     end
                     q_dirs = ones(1, raw_num_sig);
                     q_dirs(sort_idx) = min(1, q_sort);
-                    
+
                     % 5. Draw Prominent Black Bracket + Large Asterisks on TOP of Each Significant Violin
                     for k = 1:raw_num_sig
                         stat_val = p_dirs(k); % Change to q_dirs(k) if you want FDR-corrected stars
                         if stat_val < 0.05
                             x_pos    = k + dx_offset_4a(i);
                             star     = '*'; if stat_val < 0.01, star = '**'; end; if stat_val < 0.001, star = '***'; end
-                            
+
                             % Place bracket cleanly right above the top of the violin
                             by_base  = max(y_top_k(k) + 0.08, 0.90);
                             by_tick  = by_base - 0.05;
                             bx_left  = x_pos - violin_hw_4a * 0.95;
                             bx_right = x_pos + violin_hw_4a * 0.95;
-                            
+
                             plot(ax_curr, [bx_left, bx_left, bx_right, bx_right], ...
-                                     [by_tick, by_base, by_base, by_tick], ...
-                                     'k-', 'LineWidth', 2.5, 'HandleVisibility', 'off');
+                                [by_tick, by_base, by_base, by_tick], ...
+                                'k-', 'LineWidth', 2.5, 'HandleVisibility', 'off');
                             text(ax_curr, x_pos, by_base + 0.01, star, 'FontSize', 26, 'FontWeight', 'bold', ...
                                 'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', 'Color', 'k');
                         end
                     end
                 end
             end
-            
+
             grid(ax_curr, 'on'); box(ax_curr, 'off');
             xlim(ax_curr, [0.4, raw_num_sig + 0.6]); xticks(ax_curr, 1:raw_num_sig);
             ylim(ax_curr, [global_4a_ymin, global_4a_ymax]);
             title(ax_curr, panel_label, 'FontSize', 21, 'FontWeight', 'bold');
-            
+
             if col_idx == 1
                 ylabel(ax_curr, 'log(r_i)', 'FontSize', 22, 'FontWeight', 'bold');
             end
@@ -3632,11 +3556,11 @@ for g = 1:length(subj_group_names)
             end
         end
     end
-    
+
     set(fig4A_comb, 'Color', 'w', 'InvertHardcopy', 'off');
-    
+
     save_file_4a = fullfile(output_path, sprintf('Figure_4A_Unified_LogR_%s', fig_tags{g}));
-    try 
+    try
         exportgraphics(fig4A_comb, [save_file_4a, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
         saveas(fig4A_comb, [save_file_4a, '.svg']);
         fprintf('  -> Successfully saved Unified Figure 4A Violin Plot: %s\n', [save_file_4a, '.png']);
@@ -3654,8 +3578,8 @@ disp('Generating Manuscript Figure 4B: Global Subspace Gain Violin Plots (Two-Ta
 plot_bands  = {'Raw', 'Alpha', 'Beta', 'BetaAlphaRatio'};
 band_labels = {'Raw', 'Alpha', 'Beta', sprintf('Beta/Alpha\nRatio')};
 
-conds_plot_A = [{'P1'}, cfg.group_A];                  
-conds_plot_B = [{'P1'}, intersect(cfg.group_B, cfg.all_conds, 'stable')]; 
+conds_plot_A = [{'P1'}, cfg.group_A];
+conds_plot_B = [{'P1'}, intersect(cfg.group_B, cfg.all_conds, 'stable')];
 idx_P1       = find(strcmp(cfg.all_conds, 'P1'));
 
 % --- 1. COMPUTE SYNCHRONIZED Y-LIMIT ACROSS SUBJECT DATA ---
@@ -3684,46 +3608,46 @@ for panel_idx = 1:2
         conds_panel = conds_plot_B; % {'P1', 'P2_2000', 'P3_missing'}
     end
     nC = length(conds_panel);
-    
+
     ax_g = nexttile; hold(ax_g, 'on');
     set(ax_g, 'FontSize', 20, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
-    
+
     % Subtle vertical dividers between the 4 signal tiers
     for b_div = 1:(length(plot_bands) - 1)
         xline(ax_g, b_div + 0.5, ':', 'Color', [0.82 0.82 0.82], 'LineWidth', 1.3, 'HandleVisibility', 'off');
     end
-    
+
     % Cued reference baseline (G = 1.0)
     h_base_line = yline(ax_g, 1.0, 'k--', 'LineWidth', 2.0, 'DisplayName', 'Cued Baseline (1.0)');
-    
+
     groupwidth = min(0.80, nC / (nC + 1.5));
     get_x_pos  = @(b, i) b - groupwidth/2 + (2*i - 1) * groupwidth / (2*nC);
     violin_hw  = (groupwidth / (2 * nC)) * 0.82; % Half-width of each violin
-    
+
     Y_mean_p = zeros(length(plot_bands), nC);
     Y_se_p   = zeros(length(plot_bands), nC);
     Y_top_p  = zeros(length(plot_bands), nC); % Tracks top of violin/points for bracket placement
     h_lgd_p  = gobjects(1, nC);
-    
+
     for b = 1:length(plot_bands)
         b_name = plot_bands{b};
         if ~isfield(aggregate_G, b_name) || isempty(aggregate_G.(b_name).cohort), continue; end
         G_data = aggregate_G.(b_name).cohort(1).subj_data; % [5 conds x 12 subjs]
-        
+
         for i = 1:nC
             c_key = conds_panel{i};
             c_idx = find(strcmp(cfg.all_conds, c_key));
             col_c = cond_colors(c_key);
             x_pos = get_x_pos(b, i);
-            
+
             pts = G_data(c_idx, :);
             pts = pts(isfinite(pts));
             if isempty(pts), continue; end
-            
+
             Y_mean_p(b, i) = mean(pts, 'omitnan');
             Y_se_p(b, i)   = std(pts, 0, 'omitnan') / sqrt(length(pts));
             Y_top_p(b, i)  = max(pts);
-            
+
             % 1. Draw Smooth Symmetric Violin Envelope (tapers cleanly to 0 at tails)
             if length(pts) > 2 && std(pts) > 1e-4
                 [f_dens, y_eval_v] = ksdensity(pts);
@@ -3731,7 +3655,7 @@ for panel_idx = 1:2
                 valid_v  = y_eval_v >= 0;
                 f_dens   = f_dens(valid_v);
                 y_eval_v = y_eval_v(valid_v);
-                
+
                 if max(f_dens) > 0
                     f_norm = (f_dens / max(f_dens)) * violin_hw;
                     h_patch = fill(ax_g, [x_pos - f_norm, fliplr(x_pos + f_norm)], ...
@@ -3746,7 +3670,7 @@ for panel_idx = 1:2
                     end
                 end
             end
-            
+
             % 2. Overlay 12 Individual Participant Dots Inside the Violin
             rng(300 * panel_idx + 50 * b + i);
             x_jit = x_pos + (rand(size(pts)) - 0.5) * (violin_hw * 0.80);
@@ -3758,30 +3682,30 @@ for panel_idx = 1:2
             else
                 h_sc.HandleVisibility = 'off';
             end
-            
+
             % 3. Horizontal Mean Bar & Vertical SEM Error Bar
             plot(ax_g, [x_pos - violin_hw*0.75, x_pos + violin_hw*0.75], ...
                 [Y_mean_p(b, i), Y_mean_p(b, i)], 'k-', 'LineWidth', 2.8, 'HandleVisibility', 'off');
             errorbar(ax_g, x_pos, Y_mean_p(b, i), Y_se_p(b, i), 'k', ...
                 'LineStyle', 'none', 'LineWidth', 1.8, 'CapSize', 4, 'HandleVisibility', 'off');
         end
-        
+
         % --- 4. TWO-TAILED WILCOXON SIGNED-RANK TESTS VS. P1 (G = 1.0) ---
         if size(G_data, 2) > 1
             band_top = max(Y_top_p(b, :));
             y_curr   = band_top + global_y_lim_4b * 0.035;
-            
+
             for i = 2:nC
                 c_idx = find(strcmp(cfg.all_conds, conds_panel{i}));
                 if isempty(c_idx) || isempty(idx_P1), continue; end
-                
+
                 vec_cond   = G_data(c_idx, :);
                 vec_ref    = G_data(idx_P1, :);
                 valid_pair = isfinite(vec_cond) & isfinite(vec_ref);
                 if sum(valid_pair) < 2, continue; end
-                
+
                 p_val = signrank(vec_cond(valid_pair), vec_ref(valid_pair), 'tail', 'both');
-                
+
                 if p_val < 0.05
                     x1 = get_x_pos(b, 1); x2 = get_x_pos(b, i);
                     h_bar = global_y_lim_4b * 0.018;
@@ -3795,14 +3719,14 @@ for panel_idx = 1:2
             end
         end
     end
-    
+
     xlim(ax_g, [0.4, length(plot_bands) + 0.6]);
     xticks(ax_g, 1:length(plot_bands)); xticklabels(ax_g, band_labels); xtickangle(ax_g, 0);
     if panel_idx == 1
         ylabel(ax_g, 'Global Subspace Gain (G)', 'FontSize', 22, 'FontWeight', 'bold');
     end
     ylim(ax_g, [0, global_y_lim_4b]); grid(ax_g, 'on'); box(ax_g, 'off');
-    
+
     % Legend positioned at top-left ('northwest')
     valid_handles = [h_lgd_p(isgraphics(h_lgd_p)), h_base_line];
     lgd = legend(ax_g, valid_handles, 'Location', 'northwest', 'Box', 'on');
@@ -3811,7 +3735,7 @@ end
 
 set(fig4B_gain, 'Color', 'w', 'InvertHardcopy', 'off');
 
-save_file_4b = fullfile(output_path, 'Supplemental_Figure_2B_MultiBand_Sustained_All_Subject');
+save_file_4b = fullfile(output_path, 'Figure_4B_MultiBand_Sustained_All_Subject');
 try
     exportgraphics(fig4B_gain, [save_file_4b, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
     saveas(fig4B_gain, [save_file_4b, '.svg']);
@@ -3824,10 +3748,10 @@ close(fig4B_gain);
 %% Supplemental FIGURE 2B (FORMERLY 4C): MULTI-BAND % SUSTAINED VIOLIN PLOTS
 %% (TWO-TAILED WILCOXON SIGNED-RANK TESTS)
 %% =========================================================================
-disp('Generating Figure 4C: Multi-Band Sustained % Violin Plots (Two-Tailed Wilcoxon Signed-Rank)...');
+disp('Generating Figure 2B: Multi-Band Sustained % Violin Plots (Two-Tailed Wilcoxon Signed-Rank)...');
 
 plot_bands  = {'Raw', 'Alpha', 'Beta', 'BetaAlphaRatio'};
-band_labels_4c = {'Broadband', 'Alpha (8–12 Hz)', 'Beta (15–30 Hz)', 'Beta/Alpha Ratio'};
+band_labels_2b = {'Broadband', 'Alpha (8–12 Hz)', 'Beta (15–30 Hz)', 'Beta/Alpha Ratio'};
 
 idx_P1      = find(strcmp(cfg.all_conds, 'P1'));
 idx_P2_500  = find(strcmp(cfg.all_conds, 'P2_500'));
@@ -3835,52 +3759,52 @@ idx_P3_500  = find(strcmp(cfg.all_conds, 'P3_500'));
 idx_P2_2000 = find(strcmp(cfg.all_conds, 'P2_2000'));
 idx_P3_mis  = find(strcmp(cfg.all_conds, 'P3_missing'));
 
-n_conds_4c  = length(cfg.all_conds); % 5 conditions
+n_conds_2b  = length(cfg.all_conds); % 5 conditions
 groupwidth  = 0.76;
-get_x_pos   = @(b, c) b - groupwidth/2 + (2*c - 1) * groupwidth / (2*n_conds_4c);
-violin_hw   = (groupwidth / (2 * n_conds_4c)) * 0.84; % Half-width of each violin
+get_x_pos   = @(b, c) b - groupwidth/2 + (2*c - 1) * groupwidth / (2*n_conds_2b);
+violin_hw   = (groupwidth / (2 * n_conds_2b)) * 0.84; % Half-width of each violin
 
 for g = 1:length(subj_group_names)
     cohort_str = strrep(subj_group_names{g}, '_', ' ');
     supplFig2B = figure('Position', [80, 80, 1800, 880], ...
         'Name', sprintf('Figure 4C: Sustained Violin Plot (%s)', cohort_str), ...
         'Color', 'w', 'Visible', 'off');
-    ax_4c = axes('Parent', supplFig2B, 'Color', 'w');
-    hold(ax_4c, 'on');
-    set(ax_4c, 'FontSize', 22, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
-    
+    ax_2b = axes('Parent', supplFig2B, 'Color', 'w');
+    hold(ax_2b, 'on');
+    set(ax_2b, 'FontSize', 22, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
+
     % Subtle vertical dividers between signal tiers
     for b_div = 1:(length(plot_bands) - 1)
-        xline(ax_4c, b_div + 0.5, ':', 'Color', [0.80 0.80 0.80], 'LineWidth', 1.4, 'HandleVisibility', 'off');
+        xline(ax_2b, b_div + 0.5, ':', 'Color', [0.80 0.80 0.80], 'LineWidth', 1.4, 'HandleVisibility', 'off');
     end
-    
-    Y_mean = zeros(length(plot_bands), n_conds_4c);
-    Y_se   = zeros(length(plot_bands), n_conds_4c);
-    Y_max  = zeros(length(plot_bands), n_conds_4c);
-    h_lgd  = gobjects(1, n_conds_4c);
-    
+
+    Y_mean = zeros(length(plot_bands), n_conds_2b);
+    Y_se   = zeros(length(plot_bands), n_conds_2b);
+    Y_max  = zeros(length(plot_bands), n_conds_2b);
+    h_lgd  = gobjects(1, n_conds_2b);
+
     for b = 1:length(plot_bands)
         b_name = plot_bands{b};
         if ~isfield(aggregate_sust, b_name) || length(aggregate_sust.(b_name).cohort) < g
             continue;
         end
-        
+
         % Subject-level sustained % matrix: [5 conds x 12 subjects]
         sust_mat = aggregate_sust.(b_name).cohort(g).subj_data;
-        
-        for c = 1:n_conds_4c
+
+        for c = 1:n_conds_2b
             cond_k = cfg.all_conds{c};
             col_c  = cond_colors(cond_k);
             x_pos  = get_x_pos(b, c);
-            
+
             pts = sust_mat(c, :);
             pts = pts(~isnan(pts));
             if isempty(pts), continue; end
-            
+
             Y_mean(b, c) = mean(pts, 'omitnan');
             Y_se(b, c)   = std(pts, 0, 'omitnan') / sqrt(length(pts));
             Y_max(b, c)  = max(pts);
-            
+
             % 1. Draw Smooth Symmetric Violin Envelope
             if length(pts) > 2 && std(pts) > 1e-4
                 y_min_v = max(0, min(pts) - 1.5 * std(pts));
@@ -3889,7 +3813,7 @@ for g = 1:length(subj_group_names)
                 [f_dens, y_eval_v] = ksdensity(pts, y_grid);
                 if max(f_dens) > 0
                     f_norm = (f_dens / max(f_dens)) * violin_hw;
-                    h_patch = fill(ax_4c, [x_pos - f_norm, fliplr(x_pos + f_norm)], ...
+                    h_patch = fill(ax_2b, [x_pos - f_norm, fliplr(x_pos + f_norm)], ...
                         [y_eval_v, fliplr(y_eval_v)], col_c, ...
                         'FaceAlpha', 0.28, 'EdgeColor', col_c, 'LineWidth', 1.4, ...
                         'DisplayName', clean_name(cond_k));
@@ -3900,11 +3824,11 @@ for g = 1:length(subj_group_names)
                     end
                 end
             end
-            
+
             % 2. Overlay 12 Individual Participant Dots Inside the Violin
             rng(500 * b + 20 * c);
             x_jit = x_pos + (rand(size(pts)) - 0.5) * (violin_hw * 0.80);
-            h_sc = scatter(ax_4c, x_jit, pts, 42, col_c, 'filled', ...
+            h_sc = scatter(ax_2b, x_jit, pts, 42, col_c, 'filled', ...
                 'MarkerFaceAlpha', 0.80, 'MarkerEdgeColor', 'k', 'LineWidth', 0.5, ...
                 'DisplayName', clean_name(cond_k));
             if b == 1 && ~isgraphics(h_lgd(c))
@@ -3912,74 +3836,74 @@ for g = 1:length(subj_group_names)
             else
                 h_sc.HandleVisibility = 'off';
             end
-            
+
             % 3. Horizontal Mean Bar + Vertical SEM Error Bar
-            plot(ax_4c, [x_pos - violin_hw*0.75, x_pos + violin_hw*0.75], ...
+            plot(ax_2b, [x_pos - violin_hw*0.75, x_pos + violin_hw*0.75], ...
                 [Y_mean(b, c), Y_mean(b, c)], 'k-', 'LineWidth', 2.8, 'HandleVisibility', 'off');
-            errorbar(ax_4c, x_pos, Y_mean(b, c), Y_se(b, c), 'k', ...
+            errorbar(ax_2b, x_pos, Y_mean(b, c), Y_se(b, c), 'k', ...
                 'LineStyle', 'none', 'LineWidth', 1.8, 'CapSize', 4, 'HandleVisibility', 'off');
         end
     end
-    
-    xlim(ax_4c, [0.4, length(plot_bands) + 0.6]);
-    xticks(ax_4c, 1:length(plot_bands));
-    xticklabels(ax_4c, band_labels_4c);
-    ylabel(ax_4c, 'Sustained Baseline Shift (%)', 'FontSize', 26, 'FontWeight', 'bold');
-    
+
+    xlim(ax_2b, [0.4, length(plot_bands) + 0.6]);
+    xticks(ax_2b, 1:length(plot_bands));
+    xticklabels(ax_2b, band_labels_2b);
+    ylabel(ax_2b, 'Sustained Baseline Shift (%)', 'FontSize', 26, 'FontWeight', 'bold');
+
     valid_lgd = h_lgd(isgraphics(h_lgd));
     if ~isempty(valid_lgd)
-        lgd = legend(ax_4c, valid_lgd, 'Location', 'north', 'Box', 'off', 'Orientation', 'horizontal');
+        lgd = legend(ax_2b, valid_lgd, 'Location', 'north', 'Box', 'off', 'Orientation', 'horizontal');
         lgd.FontSize = 18;
     end
-    grid(ax_4c, 'on');
-    box(ax_4c, 'off');
-    
+    grid(ax_2b, 'on');
+    box(ax_2b, 'off');
+
     % Dynamically size y-axis ceiling to accommodate violin tops and brackets
     y_ceil = max(62, ceil(max(Y_max(:)) * 1.18));
-    ylim(ax_4c, [0, y_ceil]);
-    
+    ylim(ax_2b, [0, y_ceil]);
+
     % Bracket & Annotation for Narrowband AC Signals (Alpha & Beta)
-    plot(ax_4c, [1.6, 3.4], [4.5, 4.5], 'k-', 'LineWidth', 2, 'HandleVisibility', 'off');
-    plot(ax_4c, [1.6, 1.6], [3.2, 4.5], 'k-', 'LineWidth', 2, 'HandleVisibility', 'off');
-    plot(ax_4c, [3.4, 3.4], [3.2, 4.5], 'k-', 'LineWidth', 2, 'HandleVisibility', 'off');
-    text(ax_4c, 2.5, 6.8, 'Transient Waves Only (< 3% Baseline Shift)', ...
+    plot(ax_2b, [1.6, 3.4], [4.5, 4.5], 'k-', 'LineWidth', 2, 'HandleVisibility', 'off');
+    plot(ax_2b, [1.6, 1.6], [3.2, 4.5], 'k-', 'LineWidth', 2, 'HandleVisibility', 'off');
+    plot(ax_2b, [3.4, 3.4], [3.2, 4.5], 'k-', 'LineWidth', 2, 'HandleVisibility', 'off');
+    text(ax_2b, 2.5, 6.8, 'Transient Waves Only (< 3% Baseline Shift)', ...
         'FontSize', 20, 'Color', 'k', 'FontWeight', 'bold', ...
         'HorizontalAlignment', 'center', 'BackgroundColor', 'w', 'Margin', 2);
-    
+
     % =====================================================================
     % TWO-TAILED WILCOXON SIGNED-RANK TESTS (`signrank(x, y)`)
     % =====================================================================
     % 1. Raw Band (b=1): Cued vs Rand 500 & Cued vs Rand Missing
     if isfield(aggregate_sust, 'Raw') && length(aggregate_sust.Raw.cohort) >= g && ~isempty(idx_P1)
         raw_data = aggregate_sust.Raw.cohort(g).subj_data;
-        if size(raw_data, 2) > 1 
-            y_shift = 3.0; 
-            
+        if size(raw_data, 2) > 1
+            y_shift = 3.0;
+
             if ~isempty(idx_P3_500)
                 p1 = signrank(raw_data(idx_P1, :), raw_data(idx_P3_500, :), 'tail', 'both');
                 if ~isnan(p1) && p1 < 0.05
                     x1 = get_x_pos(1, idx_P1); x2 = get_x_pos(1, idx_P3_500);
                     y  = max(Y_max(1, [idx_P1, idx_P3_500])) + y_shift;
-                    plot(ax_4c, [x1, x1, x2, x2], [y, y+1.5, y+1.5, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
+                    plot(ax_2b, [x1, x1, x2, x2], [y, y+1.5, y+1.5, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
                     star = '*'; if p1 < 0.01, star = '**'; end; if p1 < 0.001, star = '***'; end
-                    text(ax_4c, mean([x1, x2]), y+2.0, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
-                    y_shift = y_shift + 6.0; 
+                    text(ax_2b, mean([x1, x2]), y+2.0, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
+                    y_shift = y_shift + 6.0;
                 end
             end
-            
+
             if ~isempty(idx_P3_mis)
                 p2 = signrank(raw_data(idx_P1, :), raw_data(idx_P3_mis, :), 'tail', 'both');
                 if ~isnan(p2) && p2 < 0.05
                     x1 = get_x_pos(1, idx_P1); x2 = get_x_pos(1, idx_P3_mis);
                     y  = max(Y_max(1, [idx_P1, idx_P3_mis])) + y_shift;
-                    plot(ax_4c, [x1, x1, x2, x2], [y, y+1.5, y+1.5, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
+                    plot(ax_2b, [x1, x1, x2, x2], [y, y+1.5, y+1.5, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
                     star = '*'; if p2 < 0.01, star = '**'; end; if p2 < 0.001, star = '***'; end
-                    text(ax_4c, mean([x1, x2]), y+2.0, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
+                    text(ax_2b, mean([x1, x2]), y+2.0, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
                 end
             end
         end
     end
-    
+
     % 2. Alpha (b=2) and Beta (b=3) Bands
     for b_idx = 2:3
         b_name = plot_bands{b_idx};
@@ -3990,50 +3914,50 @@ for g = 1:length(subj_group_names)
                 if ~isnan(p_ab1) && p_ab1 < 0.05
                     x1 = get_x_pos(b_idx, idx_P1); x2 = get_x_pos(b_idx, idx_P3_500);
                     y  = max(Y_max(b_idx, [idx_P1, idx_P3_500])) + 9.5;
-                    plot(ax_4c, [x1, x1, x2, x2], [y, y+1.0, y+1.0, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
+                    plot(ax_2b, [x1, x1, x2, x2], [y, y+1.0, y+1.0, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
                     star = '*'; if p_ab1 < 0.01, star = '**'; end; if p_ab1 < 0.001, star = '***'; end
-                    text(ax_4c, mean([x1, x2]), y+1.5, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
+                    text(ax_2b, mean([x1, x2]), y+1.5, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
                 end
             end
         end
     end
-    
+
     % 3. Beta/Alpha Ratio (b=4): Unpred 2000 vs Cued & Unpred 2000 vs Unpred 500
     if isfield(aggregate_sust, 'BetaAlphaRatio') && length(aggregate_sust.BetaAlphaRatio.cohort) >= g && ~isempty(idx_P2_2000)
         ratio_data = aggregate_sust.BetaAlphaRatio.cohort(g).subj_data;
         if size(ratio_data, 2) > 1
             y_shift = 2.5;
-            
+
             if ~isempty(idx_P1)
                 p3 = signrank(ratio_data(idx_P2_2000, :), ratio_data(idx_P1, :), 'tail', 'both');
                 if ~isnan(p3) && p3 < 0.05
                     x1 = get_x_pos(4, idx_P1); x2 = get_x_pos(4, idx_P2_2000);
                     y  = max(Y_max(4, [idx_P1, idx_P2_2000])) + y_shift;
-                    plot(ax_4c, [x1, x1, x2, x2], [y, y+1.5, y+1.5, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
+                    plot(ax_2b, [x1, x1, x2, x2], [y, y+1.5, y+1.5, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
                     star = '*'; if p3 < 0.01, star = '**'; end; if p3 < 0.001, star = '***'; end
-                    text(ax_4c, mean([x1, x2]), y+2.0, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
+                    text(ax_2b, mean([x1, x2]), y+2.0, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
                     y_shift = y_shift + 5.5;
                 end
             end
-            
+
             if ~isempty(idx_P2_500)
                 p4 = signrank(ratio_data(idx_P2_2000, :), ratio_data(idx_P2_500, :), 'tail', 'both');
                 if ~isnan(p4) && p4 < 0.05
                     x1 = get_x_pos(4, idx_P2_500); x2 = get_x_pos(4, idx_P2_2000);
                     y  = max(Y_max(4, [idx_P2_500, idx_P2_2000])) + y_shift;
-                    plot(ax_4c, [x1, x1, x2, x2], [y, y+1.5, y+1.5, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
+                    plot(ax_2b, [x1, x1, x2, x2], [y, y+1.5, y+1.5, y], 'k-', 'LineWidth', 1.8, 'HandleVisibility', 'off');
                     star = '*'; if p4 < 0.01, star = '**'; end; if p4 < 0.001, star = '***'; end
-                    text(ax_4c, mean([x1, x2]), y+2.0, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
+                    text(ax_2b, mean([x1, x2]), y+2.0, star, 'FontSize', 22, 'FontWeight', 'bold', 'HorizontalAlignment', 'center');
                 end
             end
         end
     end
-    
+
     set(supplFig2B, 'Color', 'w', 'InvertHardcopy', 'off');
-    save_file_4c = fullfile(output_path, sprintf('Figure_4C_MultiBand_Sustained_%s', fig_tags{g}));
-    try 
-        exportgraphics(supplFig2B, [save_file_4c, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
-        saveas(supplFig2B, [save_file_4c, '.svg']);
+    save_file_2b = fullfile(output_path, sprintf('Supplemental_Figure_2B_MultiBand_Sustained_%s', fig_tags{g}));
+    try
+        exportgraphics(supplFig2B, [save_file_2b, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');
+        saveas(supplFig2B, [save_file_2b, '.svg']);
     catch
     end
     close(supplFig2B);
@@ -4044,7 +3968,7 @@ end
 %% (PER-DIRECTION TWO-TAILED WILCOXON + BH-FDR ACROSS XI_1..XI_3; NO DIRECTION AVERAGING)
 %% =========================================================================
 if ~exist('raw_num_sig', 'var') || isempty(raw_num_sig)
-    raw_num_sig = min(3, cfg.m);
+    raw_num_sig = cfg.m;
 end
 
 fprintf('\n========================================================================================================================================\n');
@@ -4072,17 +3996,25 @@ t1_band = {}; t1_cond = {}; t1_gain = {}; t1_geom = {}; t1_lat = {}; t1_sust = {
 
 for b = 1:length(plot_bands)
     b_name = plot_bands{b};
-    b_disp = clean_band(b_name);
+    if isfield(conserved_dirs_by_band, b_name)
+        b_dirs = conserved_dirs_by_band.(b_name);
+    else
+        b_dirs = 1:raw_num_sig;
+    end
+    n_b_dirs = length(b_dirs);
     
+    b_disp = clean_band(b_name);
+
     G_mat  = aggregate_G.(b_name).cohort(1).subj_data;        % [5 x n_ret] (Global manifold gain)
     LR_mat = aggregate_log_r.(b_name).cohort(1).subj_data;    % [5 x m x n_ret]
     LT_mat = aggregate_lat.(b_name).cohort(1).subj_dir_data;  % [5 x m x n_ret] (Per-direction latency)
     SU_mat = aggregate_sust.(b_name).cohort(1).subj_dir_data; % [5 x m x n_ret] (Per-direction sustained %)
-    
+
     for c_i = 1:length(cfg.all_conds)
+
         c_str  = cfg.all_conds{c_i};
         c_disp = clean_name(c_str);
-        
+
         % 1. Global Gain (G +/- SEM, two-tailed signrank p vs. Cued)
         g_vals = G_mat(c_i, :);
         g_ref  = G_mat(1, :);
@@ -4095,7 +4027,7 @@ for b = 1:length(plot_bands)
         end
         g_str = sprintf('%.2f +/- %.2f (p=%.3f)', ...
             mean(g_vals, 'omitnan'), std(g_vals, 0, 'omitnan') / sqrt(sum(isfinite(g_vals))), p_g);
-        
+
         % 2. Geometry log(r_i): Per-direction range + min two-tailed p & BH-FDR q across Xi_1..Xi_3
         lr_means = nan(raw_num_sig, 1);
         p_lr     = ones(raw_num_sig, 1);
@@ -4109,13 +4041,21 @@ for b = 1:length(plot_bands)
         end
         q_lr = bh_fdr_vec(p_lr);
         [min_p_lr, best_k_lr] = min(p_lr);
+        % Example for Geometry (apply the same if n_b_dirs == 1 check to Latency & Sustained):
         if c_i == 1
-            geom_str = '[+0.00, +0.00] (p=1.000, q=1.000)';
+            if n_b_dirs == 1
+                geom_str = '+0.00 (p=1.000, q=1.000)';
+            else
+                geom_str = '[+0.00, +0.00] (p=1.000, q=1.000)';
+            end
+        elseif n_b_dirs == 1
+            geom_str = sprintf('%+.2f (p=%.3f @ Xi_%d, q=%.3f)', ...
+                lr_means(1), min_p_lr, best_k_lr, q_lr(best_k_lr));
         else
             geom_str = sprintf('[%+.2f, %+.2f] (min p=%.3f @ Xi_%d, q=%.3f)', ...
                 min(lr_means), max(lr_means), min_p_lr, best_k_lr, q_lr(best_k_lr));
         end
-        
+
         % 3. Latency shift (ms): Per-direction range + min two-tailed p & BH-FDR q across Xi_1..Xi_3
         if ismember(c_str, {'P1', 'P2_500', 'P3_500'})
             lt_means = nan(raw_num_sig, 1);
@@ -4139,7 +4079,7 @@ for b = 1:length(plot_bands)
         else
             lat_str = 'N/A (Withheld)';
         end
-        
+
         % 4. Sustained Share (%): Per-direction range + min two-tailed p & BH-FDR q vs. Cued across Xi_1..Xi_3
         su_means = nan(raw_num_sig, 1);
         p_su     = ones(raw_num_sig, 1);
@@ -4162,14 +4102,14 @@ for b = 1:length(plot_bands)
             sust_str = sprintf('[%.2f, %.2f]%% (min p=%.3f @ Xi_%d, q=%.3f)', ...
                 min(su_means), max(su_means), min_p_su, best_k_su, q_su(best_k_su));
         end
-        
-        t1_band{end+1,1} = b_disp; 
+
+        t1_band{end+1,1} = b_disp;
         t1_cond{end+1,1} = c_disp;
-        t1_gain{end+1,1} = g_str;  
+        t1_gain{end+1,1} = g_str;
         t1_geom{end+1,1} = geom_str;
-        t1_lat{end+1,1}  = lat_str; 
+        t1_lat{end+1,1}  = lat_str;
         t1_sust{end+1,1} = sust_str;
-        
+
         fprintf('%-16s | %-12s | Gain: %-23s | Geom: %-44s | Lat: %-46s | Sust: %s\n', ...
             b_disp, c_disp, g_str, geom_str, lat_str, sust_str);
     end
@@ -4215,32 +4155,38 @@ st_dirs = cell(0, m_dirs);
 for b_i = 1:length(supp_bands)
     b_name = supp_bands{b_i};
     if ~isfield(aggregate_log_r, b_name), continue; end
-    
+    if isfield(conserved_dirs_by_band, b_name)
+        b_dirs = conserved_dirs_by_band.(b_name);
+    else
+        b_dirs = 1:m_dirs;
+    end
+    n_b_dirs = length(b_dirs);
+
     LR_mat = aggregate_log_r.(b_name).cohort(1).subj_data; % [nConds x m x nSubjs]
-    
+
     for c_i = 1:length(supp_conds)
         c_key = supp_conds{c_i};
         c_idx = find(strcmp(cfg.all_conds, c_key), 1);
         if isempty(c_idx), continue; end
-        
+
         means_k = nan(1, m_dirs);
         sems_k  = nan(1, m_dirs);
         p_dirs  = ones(1, m_dirs);
-        
+
         % 1. Compute mean, SEM, and TWO-TAILED Wilcoxon signed-rank p-value per direction
         for k = 1:m_dirs
             d_vec = squeeze(LR_mat(c_idx, k, :));
             d_vec = d_vec(~isnan(d_vec));
             n_sub = length(d_vec);
-            
+
             means_k(k) = mean(d_vec, 'omitnan');
             sems_k(k)  = std(d_vec, 0, 'omitnan') / sqrt(n_sub);
-            
+
             if n_sub > 1
                 p_dirs(k) = signrank(d_vec, 0, 'tail', 'both');
             end
         end
-        
+
         % 2. Benjamini-Hochberg FDR correction across the m_dirs directions within each condition
         [p_sort, sort_idx] = sort(p_dirs);
         q_sort = p_sort .* (m_dirs ./ (1:m_dirs));
@@ -4249,12 +4195,12 @@ for b_i = 1:length(supp_bands)
         end
         q_dirs = ones(1, m_dirs);
         q_dirs(sort_idx) = min(1, q_sort);
-        
+
         % 3. Format strings for each spatial direction column
-        st_band{end+1, 1} = supp_band_labels(b_name); 
-        st_cond{end+1, 1} = supp_cond_labels(c_key);  
+        st_band{end+1, 1} = supp_band_labels(b_name);
+        st_cond{end+1, 1} = supp_cond_labels(c_key);
         row_idx = length(st_band);
-        
+
         row_print = sprintf('%-16s | %-11s', supp_band_labels(b_name), supp_cond_labels(c_key));
         for k = 1:m_dirs
             p_star = '';
@@ -4262,18 +4208,22 @@ for b_i = 1:length(supp_bands)
             elseif p_dirs(k) < 0.01, p_star = '**';
             elseif p_dirs(k) < 0.05, p_star = '*';
             end
-            
+
             q_star = '';
             if q_dirs(k) < 0.001, q_star = '***';
             elseif q_dirs(k) < 0.01, q_star = '**';
             elseif q_dirs(k) < 0.05, q_star = '*';
             end
-            
-            cell_str = sprintf('%+.3f +/- %.3f (p=%.3f%s, q=%.3f%s)', ...
-                means_k(k), sems_k(k), p_dirs(k), p_star, q_dirs(k), q_star);
-            
-            st_dirs{row_idx, k} = cell_str; 
-            row_print = [row_print, sprintf(' | %-36s', cell_str)]; %#ok<AGROW>
+
+            if ~ismember(k, b_dirs)
+                cell_str = 'N/A (Not conserved)';
+            else
+                % Use p_dirs(k) and q_dirs(k) computed over b_dirs
+                cell_str = sprintf('%+.3f +/- %.3f (p=%.3f%s, q=%.3f%s)', ...
+                    means_k(k), sems_k(k), p_dirs(k), p_star, q_dirs(k), q_star);
+            end
+            st_dirs{row_idx, k} = cell_str;
+            row_print = [row_print, sprintf(' | %-36s', cell_str)];
         end
         fprintf('%s\n', row_print);
     end
@@ -4331,16 +4281,16 @@ supp_evidence  = {};
 for c_i = 2:length(cfg.all_conds)
     c_str  = cfg.all_conds{c_i};
     c_disp = clean_name(c_str);
-    
+
     diff_G = G_beta_subjs(c_i, :) - G_beta_subjs(1, :);
     [~, ~, ~, stats_t] = ttest(diff_G, 0);
-    
+
     % Two-tailed Wilcoxon signed-rank test vs. Cued (P1)
     p_sr_2t = signrank(G_beta_subjs(c_i, :), G_beta_subjs(1, :), 'tail', 'both');
-    
+
     % JZS / Unit-information Bayes factor approximation for BF01 (Wagenmakers, 2007; Rouder et al., 2009)
     bf01_val = sqrt(n_s) * (1 + (stats_t.tstat^2) / (n_s - 1))^(-n_s / 2);
-    
+
     % Classification based on Lee & Wagenmakers (2013)
     if bf01_val >= 3.0
         ev_str = 'Moderate evidence for H0 (Stability)';
@@ -4349,10 +4299,10 @@ for c_i = 2:length(cfg.all_conds)
     else
         ev_str = 'Evidence favors H1 (Modulation)';
     end
-    
+
     mean_g_str = sprintf('%.3f +/- %.3f', mean(G_beta_subjs(c_i, :)), std(G_beta_subjs(c_i, :))/sqrt(n_s));
     diff_g_str = sprintf('%+.3f +/- %.3f', mean(diff_G), std(diff_G)/sqrt(n_s));
-    
+
     supp_cond{end+1, 1}      = c_disp;
     supp_mean_gain{end+1, 1} = mean_g_str;
     supp_diff_gain{end+1, 1} = diff_g_str;
@@ -4361,7 +4311,7 @@ for c_i = 2:length(cfg.all_conds)
     supp_p_sr_2t(end+1, 1)   = round(p_sr_2t, 3);
     supp_bf01(end+1, 1)      = round(bf01_val, 2);
     supp_evidence{end+1, 1}  = ev_str;
-    
+
     fprintf('%-14s | Gain: %-18s | Diff: %-18s | t(%d) = %+.2f | p(2-tail)=%.3f | BF_01 = %4.2f | %s\n', ...
         c_disp, mean_g_str, diff_g_str, n_s-1, stats_t.tstat, p_sr_2t, bf01_val, ev_str);
 end
@@ -4369,8 +4319,147 @@ end
 Supp_Table_3 = table(supp_cond, supp_mean_gain, supp_diff_gain, supp_t_stat, supp_df, ...
     supp_p_sr_2t, supp_bf01, supp_evidence, ...
     'VariableNames', {'Condition', 'Beta_Gain_Mean_SEM', 'Delta_Gain_vs_Cued', 't_stat', 'df', ...
-                     'Wilcoxon_p_2tailed', 'Bayes_Factor_BF01', 'Evidence_Interpretation'});
+    'Wilcoxon_p_2tailed', 'Bayes_Factor_BF01', 'Evidence_Interpretation'});
 
 csv_supp3 = fullfile(output_path, 'Supplemental_Table_3_Beta_Gain_BF01.csv');
 writetable(Supp_Table_3, csv_supp3);
 fprintf('  -> Successfully saved Supplemental Table 3 to: %s\n', csv_supp3);
+
+%% =========================================================================
+%% LOCAL HELPER FUNCTIONS FOR FIGURE 1B WILCOXON BARS
+%% =========================================================================
+function ratio_erp = local_compute_evoked_ratio(erp_a, erp_b, smooth_win)
+% Safely computes the smoothed Hilbert envelope ratio [nc x nt] without NaN propagation
+erp_a_clean = double(erp_a);
+erp_b_clean = double(erp_b);
+erp_a_clean(~isfinite(erp_a_clean)) = 0;
+erp_b_clean(~isfinite(erp_b_clean)) = 0;
+
+% Hilbert transform operates down columns (time = dim 1 after transpose)
+env_a = abs(hilbert(erp_a_clean')); % [nt x nc]
+env_b = abs(hilbert(erp_b_clean')); % [nt x nc]
+
+% Zero-phase moving-average smoothing (NaN-safe)
+env_a_sm = movmean(env_a, smooth_win, 1, 'omitnan');
+env_b_sm = movmean(env_b, smooth_win, 1, 'omitnan');
+
+% Robust floor to prevent 0/0 = NaN or Inf spikes
+denom_floor = max(eps, 1e-6 * median(env_a_sm(:), 'omitnan'));
+ratio_erp   = (env_b_sm ./ (env_a_sm + denom_floor))'; % Back to [nc x nt]
+end
+
+function sig_mask = apply_bh_fdr(p_vals, alpha_lvl, do_fdr)
+p_vals = p_vals(:)';
+if ~do_fdr
+    sig_mask = (p_vals < alpha_lvl);
+    return;
+end
+valid = ~isnan(p_vals);
+p_sub = p_vals(valid);
+m     = length(p_sub);
+[p_sorted, ~] = sort(p_sub);
+thresh_vec    = (1:m) * (alpha_lvl / m);
+below_idx     = find(p_sorted <= thresh_vec, 1, 'last');
+if isempty(below_idx)
+    sig_mask = false(size(p_vals));
+else
+    p_crit   = p_sorted(below_idx);
+    sig_mask = (p_vals <= p_crit);
+end
+end
+
+function clean_mask = filter_contiguous_runs(sig_mask, min_pts)
+clean_mask = false(size(sig_mask));
+d          = diff([0, double(sig_mask(:)'), 0]);
+run_starts = find(d == 1);
+run_ends   = find(d == -1) - 1;
+for r = 1:length(run_starts)
+    if (run_ends(r) - run_starts(r) + 1) >= min_pts
+        clean_mask(run_starts(r):run_ends(r)) = true;
+    end
+end
+end
+
+function draw_sig_bars(ax_h, t_vec, sig_mask, y_level, bar_col, lw)
+d          = diff([0, double(sig_mask(:)'), 0]);
+run_starts = find(d == 1);
+run_ends   = find(d == -1) - 1;
+for r = 1:length(run_starts)
+    t1 = t_vec(run_starts(r));
+    t2 = t_vec(run_ends(r));
+    plot(ax_h, [t1, t2], [y_level, y_level], '-', ...
+        'Color', bar_col, 'LineWidth', lw, 'HandleVisibility', 'off');
+end
+end
+
+function [num_factors, map_values] = local_velicer_map(data)
+% LOCAL_VELICER_MAP Determines the number of factors to retain using Velicer's (1976) MAP test.
+%   data: [n_observations x p_channels] matrix
+
+data = double(data);
+data = data(all(isfinite(data), 2), :); % Drop any rows with NaN/Inf
+
+R = corrcoef(data);
+R = (R + R') / 2; % Enforce exact symmetry
+p = size(R, 1);
+
+[V, D] = eig(R);
+[evals, idx] = sort(real(diag(D)), 'descend');
+V = real(V(:, idx));
+evals = max(evals, 0);
+
+% Principal component loading matrix A = V * sqrt(D)
+A = V * diag(sqrt(evals));
+
+map_values = nan(p, 1);
+
+% Step 0: Average squared off-diagonal correlation (0 factors partialled out)
+R0 = R - diag(diag(R));
+map_values(1) = sum(R0(:).^2) / (p * (p - 1));
+
+% Steps 1 to p-1: Partial out m components
+for m = 1:(p - 1)
+    A_m = A(:, 1:m);
+    C_star = R - (A_m * A_m');
+    d = real(diag(C_star));
+
+    % Stop if residual variance hits machine precision (e.g., rank-31 average-referenced EEG)
+    if any(d <= 1e-8)
+        break;
+    end
+
+    inv_sqrt_d = diag(1 ./ sqrt(d));
+    R_star = inv_sqrt_d * C_star * inv_sqrt_d;
+    R_star = R_star - diag(diag(R_star)); % Zero out diagonal
+    map_values(m + 1) = sum(R_star(:).^2) / (p * (p - 1));
+end
+
+[~, min_idx] = min(map_values, [], 'omitnan');
+num_factors = max(1, min_idx - 1); % Convert 1-based index back to 0-based factor count
+end
+
+function q_vec = local_bh_fdr_vec(p_vec)
+m = length(p_vec);
+[p_sort, sort_idx] = sort(p_vec(:));
+q_sort = p_sort .* (m ./ (1:m)');
+for k_d = (m - 1):-1:1
+    q_sort(k_d) = min(q_sort(k_d), q_sort(k_d + 1));
+end
+q_vec = ones(size(p_vec));
+q_vec(sort_idx) = min(1, q_sort);
+end
+
+function ratio_2D = local_compute_trial_ratio_2d(X_alpha_2D, X_beta_2D, smooth_win)
+% Computes the per-trial smoothed Hilbert envelope ratio Beta/Alpha.
+% Inputs: X_alpha_2D, X_beta_2D of size [nt x (nc * ntr)] (finite doubles).
+env_a = abs(hilbert(double(X_alpha_2D)));
+env_b = abs(hilbert(double(X_beta_2D)));
+
+% Zero-phase moving-average smoothing along time (dim 1)
+env_a_sm = movmean(env_a, smooth_win, 1, 'omitnan');
+env_b_sm = movmean(env_b, smooth_win, 1, 'omitnan');
+
+% Stronger floor (1e-3 of median) prevents single-trial alpha dips from creating huge ratio spikes
+denom_floor = max(eps, 1e-3 * median(env_a_sm(:), 'omitnan'));
+ratio_2D    = env_b_sm ./ (env_a_sm + denom_floor);
+end
