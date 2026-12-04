@@ -975,7 +975,7 @@ for band_idx = 1:length(bands_to_process)
         'valid_retained_subjs', 'Xi_template', 'match_order_log');
 
     % ------------------------------------------------------------------
-    %% FIGURE 2B: SPATIAL TOPOGRAPHIES (BEFORE vs. AFTER HUNGARIAN ALIGNMENT)
+    % FIGURE 2B: SPATIAL TOPOGRAPHIES (BEFORE vs. AFTER HUNGARIAN ALIGNMENT)
     % ------------------------------------------------------------------
     % Tip: If a specific subject swapped components (see match_order_log printout),
     % you can include them in subjs_topo (e.g., subjs_topo = [1, 2, 5, 7];)
@@ -1063,8 +1063,8 @@ for band_idx = 1:length(bands_to_process)
     end
 
     % ------------------------------------------------------------------
-    %% FIGURE 2C: COMBINED HEATMAPS & PERMUTATION HISTOGRAMS
-    %% (GENERATES BOTH BEFORE-ALIGNMENT AND AFTER-HUNGARIAN-NULL VERSIONS)
+    % FIGURE 2C: COMBINED HEATMAPS & PERMUTATION HISTOGRAMS
+    % (GENERATES BOTH BEFORE-ALIGNMENT AND AFTER-HUNGARIAN-NULL VERSIONS)
     % ------------------------------------------------------------------
     n_ret     = length(valid_retained_subjs);
     num_pairs = (n_ret * (n_ret - 1)) / 2;
@@ -1333,8 +1333,8 @@ for band_idx = 1:length(bands_to_process)
 
 
     % ------------------------------------------------------------------
-    %% FIGURES 2D & 2E: FULL m x m CROSS-COMPONENT COSINE SIMILARITY
-    %% (BEFORE vs. AFTER HUNGARIAN MATCHPAIRS ALIGNMENT)
+    % FIGURES 2D & 2E: FULL m x m CROSS-COMPONENT COSINE SIMILARITY
+    % (BEFORE vs. AFTER HUNGARIAN MATCHPAIRS ALIGNMENT)
     % ------------------------------------------------------------------
     m_grid        = cfg.m;
     band_disp_2d  = strrep(strrep(band_name, 'BetaAlphaRatio', 'Beta/Alpha Ratio'), 'Raw', 'Broadband Raw');
@@ -1477,7 +1477,7 @@ for band_idx = 1:length(bands_to_process)
         'cross_comp_before', 'cross_comp_after', 'valid_retained_subjs', 'match_order_log', 'm_grid');
 
     % ------------------------------------------------------------------
-    %% 5-DIMENSIONAL SPLIT-HALF RESAMPLING & CONDITION PROJECTIONS
+    % 5-DIMENSIONAL SPLIT-HALF RESAMPLING & CONDITION PROJECTIONS
     % ------------------------------------------------------------------
     % Preallocate using the dynamically detected m_cons
     G_splits     = nan(length(cfg.all_conds), cfg.nRep, num_subjects);
@@ -1881,7 +1881,7 @@ for band_idx = 1:length(bands_to_process)
         end
 
         % -----------------------------------------------------------------
-        % 2. SUPPLEMENTAL FIGURE 2: FULL TRAJECTORIES [-0.6 to 3.0 s]
+        % 2. SUPPLEMENTAL FIGURE 2: FULL TRAJECTORIES [-0.6 to 2.5 s]
         % -----------------------------------------------------------------
         grp_mean_traj = squeeze(mean(subj_mean_traj(:, :, :, curr_subjs), 4, 'omitnan'));
         grp_sem_traj  = squeeze(std(subj_mean_traj(:, :, :, curr_subjs), 0, 4, 'omitnan')) ./ sqrt(curr_n);
@@ -1914,7 +1914,7 @@ for band_idx = 1:length(bands_to_process)
                 plot(t_centers, y_val, 'Color', cond_colors(c_str), 'LineStyle', cond_styles(c_str), ...
                     'LineWidth', cond_widths(c_str), 'DisplayName', clean_name(c_str));
             end
-            grid on; xlim([-0.6, 3.0]); xticks(-0.5:0.5:3.0); ylim([0, cp3a_max_y]);
+            grid on; xlim([-0.6, 2.5]); xticks(-0.5:0.5:2.5); ylim([0, cp3a_max_y]);
             ylabel(sprintf('\\xi_%d Proj. Var', k), 'FontSize', 18, 'FontWeight', 'bold');
             if k_idx == 1, legend('Location', 'northeast', 'Box', 'off', 'FontSize', 15); end
             if k_idx == num_sig, xlabel('Time (s)', 'FontSize', 18, 'FontWeight', 'bold'); end
@@ -1933,7 +1933,7 @@ for band_idx = 1:length(bands_to_process)
                 plot(t_centers, y_val, 'Color', cond_colors(c_str), 'LineStyle', cond_styles(c_str), ...
                     'LineWidth', cond_widths(c_str), 'DisplayName', clean_name(c_str));
             end
-            grid on; xlim([-0.6, 3.0]); xticks(-0.5:0.5:3.0); ylim([0, cp3a_max_y]);
+            grid on; xlim([-0.6, 2.5]); xticks(-0.5:0.5:2.5); ylim([0, cp3a_max_y]);
             if k_idx == 1, legend('Location', 'northeast', 'Box', 'off', 'FontSize', 15); end
             if k_idx == num_sig, xlabel('Time (s)', 'FontSize', 18, 'FontWeight', 'bold'); end
         end
@@ -3996,6 +3996,8 @@ t1_band = {}; t1_cond = {}; t1_gain = {}; t1_geom = {}; t1_lat = {}; t1_sust = {
 
 for b = 1:length(plot_bands)
     b_name = plot_bands{b};
+    b_disp = clean_band(b_name);
+    
     if isfield(conserved_dirs_by_band, b_name)
         b_dirs = conserved_dirs_by_band.(b_name);
     else
@@ -4003,18 +4005,15 @@ for b = 1:length(plot_bands)
     end
     n_b_dirs = length(b_dirs);
     
-    b_disp = clean_band(b_name);
-
-    G_mat  = aggregate_G.(b_name).cohort(1).subj_data;        % [5 x n_ret] (Global manifold gain)
+    G_mat  = aggregate_G.(b_name).cohort(1).subj_data;        % [5 x n_ret]
     LR_mat = aggregate_log_r.(b_name).cohort(1).subj_data;    % [5 x m x n_ret]
-    LT_mat = aggregate_lat.(b_name).cohort(1).subj_dir_data;  % [5 x m x n_ret] (Per-direction latency)
-    SU_mat = aggregate_sust.(b_name).cohort(1).subj_dir_data; % [5 x m x n_ret] (Per-direction sustained %)
-
+    LT_mat = aggregate_lat.(b_name).cohort(1).subj_dir_data;  % [5 x m x n_ret]
+    SU_mat = aggregate_sust.(b_name).cohort(1).subj_dir_data; % [5 x m x n_ret]
+    
     for c_i = 1:length(cfg.all_conds)
-
         c_str  = cfg.all_conds{c_i};
         c_disp = clean_name(c_str);
-
+        
         % 1. Global Gain (G +/- SEM, two-tailed signrank p vs. Cued)
         g_vals = G_mat(c_i, :);
         g_ref  = G_mat(1, :);
@@ -4027,21 +4026,22 @@ for b = 1:length(plot_bands)
         end
         g_str = sprintf('%.2f +/- %.2f (p=%.3f)', ...
             mean(g_vals, 'omitnan'), std(g_vals, 0, 'omitnan') / sqrt(sum(isfinite(g_vals))), p_g);
-
-        % 2. Geometry log(r_i): Per-direction range + min two-tailed p & BH-FDR q across Xi_1..Xi_3
-        lr_means = nan(raw_num_sig, 1);
-        p_lr     = ones(raw_num_sig, 1);
-        for k_d = 1:raw_num_sig
+        
+        % 2. Geometry log(r_i) across b_dirs
+        lr_means = nan(n_b_dirs, 1);
+        p_lr     = ones(n_b_dirs, 1);
+        for k_idx = 1:n_b_dirs
+            k_d   = b_dirs(k_idx);
             d_vec = reshape(LR_mat(c_i, k_d, :), 1, []);
             d_vec = d_vec(isfinite(d_vec));
-            lr_means(k_d) = mean(d_vec, 'omitnan');
+            lr_means(k_idx) = mean(d_vec, 'omitnan');
             if c_i > 1 && length(d_vec) > 1
-                p_lr(k_d) = signrank(d_vec, 0, 'tail', 'both');
+                p_lr(k_idx) = signrank(d_vec, 0, 'tail', 'both');
             end
         end
         q_lr = bh_fdr_vec(p_lr);
-        [min_p_lr, best_k_lr] = min(p_lr);
-        % Example for Geometry (apply the same if n_b_dirs == 1 check to Latency & Sustained):
+        [min_p_lr, best_idx_lr] = min(p_lr);
+        best_dir_lr = b_dirs(best_idx_lr);
         if c_i == 1
             if n_b_dirs == 1
                 geom_str = '+0.00 (p=1.000, q=1.000)';
@@ -4050,66 +4050,84 @@ for b = 1:length(plot_bands)
             end
         elseif n_b_dirs == 1
             geom_str = sprintf('%+.2f (p=%.3f @ Xi_%d, q=%.3f)', ...
-                lr_means(1), min_p_lr, best_k_lr, q_lr(best_k_lr));
+                lr_means(1), min_p_lr, best_dir_lr, q_lr(best_idx_lr));
         else
             geom_str = sprintf('[%+.2f, %+.2f] (min p=%.3f @ Xi_%d, q=%.3f)', ...
-                min(lr_means), max(lr_means), min_p_lr, best_k_lr, q_lr(best_k_lr));
+                min(lr_means), max(lr_means), min_p_lr, best_dir_lr, q_lr(best_idx_lr));
         end
-
-        % 3. Latency shift (ms): Per-direction range + min two-tailed p & BH-FDR q across Xi_1..Xi_3
+        
+        % 3. Latency shift (ms) across b_dirs
         if ismember(c_str, {'P1', 'P2_500', 'P3_500'})
-            lt_means = nan(raw_num_sig, 1);
-            p_lt     = ones(raw_num_sig, 1);
-            for k_d = 1:raw_num_sig
+            lt_means = nan(n_b_dirs, 1);
+            p_lt     = ones(n_b_dirs, 1);
+            for k_idx = 1:n_b_dirs
+                k_d   = b_dirs(k_idx);
                 d_vec = reshape(LT_mat(c_i, k_d, :), 1, []);
                 d_vec = d_vec(isfinite(d_vec));
-                lt_means(k_d) = mean(d_vec, 'omitnan');
+                lt_means(k_idx) = mean(d_vec, 'omitnan');
                 if c_i > 1 && length(d_vec) > 1
-                    p_lt(k_d) = signrank(d_vec, 0, 'tail', 'both');
+                    p_lt(k_idx) = signrank(d_vec, 0, 'tail', 'both');
                 end
             end
             q_lt = bh_fdr_vec(p_lt);
-            [min_p_lt, best_k_lt] = min(p_lt);
+            [min_p_lt, best_idx_lt] = min(p_lt);
+            best_dir_lt = b_dirs(best_idx_lt);
             if c_i == 1
-                lat_str = '[+0.0, +0.0] ms (p=1.000, q=1.000)';
+                if n_b_dirs == 1
+                    lat_str = '+0.0 ms (p=1.000, q=1.000)';
+                else
+                    lat_str = '[+0.0, +0.0] ms (p=1.000, q=1.000)';
+                end
+            elseif n_b_dirs == 1
+                lat_str = sprintf('%+.1f ms (p=%.3f @ Xi_%d, q=%.3f)', ...
+                    lt_means(1), min_p_lt, best_dir_lt, q_lt(best_idx_lt));
             else
                 lat_str = sprintf('[%+.1f, %+.1f] ms (min p=%.3f @ Xi_%d, q=%.3f)', ...
-                    min(lt_means), max(lt_means), min_p_lt, best_k_lt, q_lt(best_k_lt));
+                    min(lt_means), max(lt_means), min_p_lt, best_dir_lt, q_lt(best_idx_lt));
             end
         else
             lat_str = 'N/A (Withheld)';
         end
-
-        % 4. Sustained Share (%): Per-direction range + min two-tailed p & BH-FDR q vs. Cued across Xi_1..Xi_3
-        su_means = nan(raw_num_sig, 1);
-        p_su     = ones(raw_num_sig, 1);
-        for k_d = 1:raw_num_sig
+        
+        % 4. Sustained Share (%) across b_dirs
+        su_means = nan(n_b_dirs, 1);
+        p_su     = ones(n_b_dirs, 1);
+        for k_idx = 1:n_b_dirs
+            k_d     = b_dirs(k_idx);
             d_vec   = reshape(SU_mat(c_i, k_d, :), 1, []);
             ref_vec = reshape(SU_mat(1,   k_d, :), 1, []);
-            su_means(k_d) = mean(d_vec, 'omitnan');
+            su_means(k_idx) = mean(d_vec, 'omitnan');
             if c_i > 1
                 vs = isfinite(d_vec) & isfinite(ref_vec);
                 if sum(vs) > 1
-                    p_su(k_d) = signrank(d_vec(vs), ref_vec(vs), 'tail', 'both');
+                    p_su(k_idx) = signrank(d_vec(vs), ref_vec(vs), 'tail', 'both');
                 end
             end
         end
         q_su = bh_fdr_vec(p_su);
-        [min_p_su, best_k_su] = min(p_su);
+        [min_p_su, best_idx_su] = min(p_su);
+        best_dir_su = b_dirs(best_idx_su);
         if c_i == 1
-            sust_str = sprintf('[%.2f, %.2f]%% (p=1.000, q=1.000)', min(su_means), max(su_means));
+            if n_b_dirs == 1
+                sust_str = sprintf('%.2f%% (p=1.000, q=1.000)', su_means(1));
+            else
+                sust_str = sprintf('[%.2f, %.2f]%% (p=1.000, q=1.000)', min(su_means), max(su_means));
+            end
+        elseif n_b_dirs == 1
+            sust_str = sprintf('%.2f%% (p=%.3f @ Xi_%d, q=%.3f)', ...
+                su_means(1), min_p_su, best_dir_su, q_su(best_idx_su));
         else
             sust_str = sprintf('[%.2f, %.2f]%% (min p=%.3f @ Xi_%d, q=%.3f)', ...
-                min(su_means), max(su_means), min_p_su, best_k_su, q_su(best_k_su));
+                min(su_means), max(su_means), min_p_su, best_dir_su, q_su(best_idx_su));
         end
-
-        t1_band{end+1,1} = b_disp;
+        
+        t1_band{end+1,1} = b_disp; 
         t1_cond{end+1,1} = c_disp;
-        t1_gain{end+1,1} = g_str;
+        t1_gain{end+1,1} = g_str;  
         t1_geom{end+1,1} = geom_str;
-        t1_lat{end+1,1}  = lat_str;
+        t1_lat{end+1,1}  = lat_str; 
         t1_sust{end+1,1} = sust_str;
-
+        
         fprintf('%-16s | %-12s | Gain: %-23s | Geom: %-44s | Lat: %-46s | Sust: %s\n', ...
             b_disp, c_disp, g_str, geom_str, lat_str, sust_str);
     end
