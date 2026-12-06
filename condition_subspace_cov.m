@@ -1886,7 +1886,7 @@ for band_idx = 1:length(bands_to_process)
         grp_mean_traj = squeeze(mean(subj_mean_traj(:, :, :, curr_subjs), 4, 'omitnan'));
         grp_sem_traj  = squeeze(std(subj_mean_traj(:, :, :, curr_subjs), 0, 4, 'omitnan')) ./ sqrt(curr_n);
 
-        supp2a_w = 1700;
+        supp2a_w = 2050;
         supp2a_h = max(550, num_sig * 420);
         figsupp2 = figure('Units', 'pixels', 'Position', [100, 100, supp2a_w, supp2a_h], ...
             'Color', 'w', 'Visible', 'off', ...
