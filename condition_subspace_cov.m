@@ -4734,7 +4734,7 @@ for b = 1:2
         if col_idx == 1
             cond_grp = cfg.group_A;
             if b == 1
-                ttl_geom = sprintf('B. Geometry log(r_i) — %s (Delivered, FDR)', b_title);
+                ttl_geom = sprintf('B. %s — Delivered (FDR)', b_title);
             else
                 ttl_geom = sprintf('%s — Delivered (FDR)', b_title);
             end
@@ -4755,7 +4755,7 @@ for b = 1:2
             c_key = cond_grp{i};
             c_idx = find(strcmp(cfg.all_conds, c_key));
             col_c = cond_colors(c_key);
-ymax_5lr
+
             p_dirs = ones(1, m_plot_5);
             y_top  = zeros(1, m_plot_5);
 
@@ -4816,7 +4816,8 @@ ymax_5lr
 
         xlim(ax_lr, [0.4, m_plot_5 + 0.6]); ylim(ax_lr, [ymin_5lr, ymax_5lr]);
         xticks(ax_lr, 1:m_plot_5);
-        title(ax_lr, ttl_geom, 'FontSize', 20, 'FontWeight', 'bold');
+        h_ttl = title(ax_lr, ttl_geom, 'FontSize', 19, 'FontWeight', 'bold');
+        h_ttl.Clipping = 'off';
         if col_idx == 1, ylabel(ax_lr, 'log(r_i)', 'FontSize', 20, 'FontWeight', 'bold'); end
         if b == 1
             xticklabels(ax_lr, {});
