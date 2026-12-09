@@ -130,7 +130,11 @@ b_alpha   = fir1(ord_alpha, [8 12] ./ fn, 'bandpass');
 b_beta    = fir1(ord_beta,  [15 30] ./ fn, 'bandpass');
 
 smooth_win = round(0.100 * fs);
+smooth_win_pow = max(1, round(0.025 * fs));   % 25 ms smoothing kernel for single-trial Alpha/Beta power
 smoothing_kernel = ones(smooth_win, 1) / smooth_win;
+
+data_all_conds.AlphaPower = struct();
+data_all_conds.BetaPower  = struct();
 
 % NaN-safe Helper: computes evoked Beta/Alpha envelope ratio from trial-averaged [nc x nt] ERPs
 compute_evoked_ratio = @(erp_a, erp_b, ~) ...
@@ -155,6 +159,23 @@ for c = 1:length(cond_names)
 
         % Per-trial smoothed Hilbert envelope Beta/Alpha ratio (time = dim 1)
         ratio_2D = local_compute_trial_ratio_2d(X_alpha_2D, X_beta_2D, smooth_win);
+        
+        % Single-trial instantaneous power (squared Hilbert envelope), 25 ms smoothed
+        pow_alpha_2D = movmean(abs(hilbert(X_alpha_2D)).^2, smooth_win_pow, 1, 'omitnan');
+        pow_beta_2D  = movmean(abs(hilbert(X_beta_2D)).^2,  smooth_win_pow, 1, 'omitnan');
+
+        % Restore NaN mask after filtering / Hilbert transform
+        X_alpha_2D(nan_mask)   = NaN;
+        X_beta_2D(nan_mask)    = NaN;
+        ratio_2D(nan_mask)     = NaN;
+        pow_alpha_2D(nan_mask) = NaN;
+        pow_beta_2D(nan_mask)  = NaN;
+
+        data_all_conds.Alpha.(c_name){s}          = permute(reshape(X_alpha_2D,   nt, nc, ntr), [2, 1, 3]);
+        data_all_conds.Beta.(c_name){s}           = permute(reshape(X_beta_2D,    nt, nc, ntr), [2, 1, 3]);
+        data_all_conds.BetaAlphaRatio.(c_name){s} = permute(reshape(ratio_2D,     nt, nc, ntr), [2, 1, 3]);
+        data_all_conds.AlphaPower.(c_name){s}     = permute(reshape(pow_alpha_2D, nt, nc, ntr), [2, 1, 3]);
+        data_all_conds.BetaPower.(c_name){s}      = permute(reshape(pow_beta_2D,  nt, nc, ntr), [2, 1, 3]);
 
         % Restore NaN mask after filtering / Hilbert transform
         X_alpha_2D(nan_mask) = NaN;
@@ -455,6 +476,12 @@ for s = all_target_subjs
         end
         if isfield(data_all_conds.BetaAlphaRatio, c_name)
             data_all_conds.BetaAlphaRatio.(c_name){s}(:, :, bad_trials) = NaN;
+        end
+        if isfield(data_all_conds.AlphaPower, c_name)
+            data_all_conds.AlphaPower.(c_name){s}(:, :, bad_trials) = NaN;
+        end
+        if isfield(data_all_conds.BetaPower, c_name)
+            data_all_conds.BetaPower.(c_name){s}(:, :, bad_trials) = NaN;
         end
 
         screening_stats(s).(c_name).bad_trials      = bad_trials;
@@ -4342,6 +4369,563 @@ Supp_Table_3 = table(supp_cond, supp_mean_gain, supp_diff_gain, supp_t_stat, sup
 csv_supp3 = fullfile(output_path, 'Supplemental_Table_3_Beta_Gain_BF01.csv');
 writetable(Supp_Table_3, csv_supp3);
 fprintf('  -> Successfully saved Supplemental Table 3 to: %s\n', csv_supp3);
+%% =========================================================================
+%% SINGLE-TRIAL POWER COVARIANCE (NO SUSTAINED) & FIGURE 5 (GAIN + GEOMETRY)
+%% =========================================================================
+fprintf('\n==================================================================================\n');
+fprintf(' RUNNING SINGLE-TRIAL POWER COVARIANCE ANALYSIS (25 ms SMOOTHING, PURE CH-CH COV)\n');
+fprintf('==================================================================================\n');
+
+pow_bands      = {'AlphaPower', 'BetaPower'};
+evoked_equiv   = {'Alpha', 'Beta'};
+pow_titles     = {'Alpha Power (8–12 Hz)', 'Beta Power (15–30 Hz)'};
+pow_short_lbls = {sprintf('Alpha Power\n(8–12 Hz)'), sprintf('Beta Power\n(15–30 Hz)')};
+
+pow_results    = struct();
+n_ret_pow      = length(valid_retained_subjs);
+triu_mask_pow  = triu(true(n_ret_pow), 1);
+n_perms_pow    = 5000;
+alpha_cons_pow = 0.001;
+min_sim_pow    = 0.40;
+
+for b_p = 1:length(pow_bands)
+    b_name   = pow_bands{b_p};
+    cur_data = data_all_conds.(b_name);
+    num_sub  = length(cur_data.(cfg.ref_cond));
+
+    Xi_raw_p = nan(cfg.num_ch, cfg.m, num_sub);
+    C_sub_p  = nan(cfg.num_ch, cfg.num_ch, num_sub);
+
+    % 1. Half-A concatenated channel-channel covariance per subject
+    for s = valid_retained_subjs
+        rng(cfg.seed + s);
+        X_concat_A = [];
+        for c_p = 1:length(cfg.all_conds)
+            c_pname = cfg.all_conds{c_p};
+            raw_c   = cur_data.(c_pname){s};
+            valid_c = find(~isnan(squeeze(raw_c(1, 1, :))));
+            perm_c  = valid_c(randperm(length(valid_c)));
+            n_h     = min(n_sub_half, floor(length(valid_c) / 2));
+
+            % Average single-trial power across Half-A trials, then center over iWin
+            pow_avg_A  = mean(raw_c(:, :, perm_c(1:n_h)), 3, 'omitnan');
+            X_cA       = pow_avg_A(:, iWin);
+            X_cA_cent  = X_cA - mean(X_cA, 2, 'omitnan');
+            X_concat_A = [X_concat_A, X_cA_cent]; 
+        end
+
+        C_A = covCentered(X_concat_A, zeros(cfg.num_ch, 1));
+        C_sub_p(:, :, s) = C_A / (trace(C_A) + eps);
+
+        [V, D] = eig(C_A, 'vector');
+        [~, ord] = sort(real(D), 'descend');
+        Xi_raw_p(:, :, s) = real(V(:, ord(1:cfg.m)));
+    end
+
+    % 2. Hungarian (matchpairs) alignment against group mean covariance template
+    C_grp_p = mean(C_sub_p(:, :, valid_retained_subjs), 3, 'omitnan');
+    C_grp_p = (C_grp_p + C_grp_p') / 2;
+    [V_tp, D_tp] = eig(C_grp_p, 'vector');
+    [~, ord_tp]  = sort(real(D_tp), 'descend');
+    Xi_tmpl_p    = real(V_tp(:, ord_tp(1:cfg.m)));
+
+    ref_s = valid_retained_subjs(1);
+    for k = 1:cfg.m
+        if dot(Xi_tmpl_p(:, k), Xi_raw_p(:, k, ref_s)) < 0
+            Xi_tmpl_p(:, k) = -Xi_tmpl_p(:, k);
+        end
+    end
+
+    Xi_al_p = nan(size(Xi_raw_p));
+    for s = valid_retained_subjs
+        Xi_s   = Xi_raw_p(:, :, s);
+        pairs  = matchpairs(1 - abs(Xi_tmpl_p' * Xi_s), 10);
+        [~, o] = sort(pairs(:, 1), 'ascend');
+        Xi_m   = Xi_s(:, pairs(o, 2)');
+        for k = 1:cfg.m
+            if dot(Xi_m(:, k), Xi_tmpl_p(:, k)) < 0
+                Xi_m(:, k) = -Xi_m(:, k);
+            end
+        end
+        Xi_al_p(:, :, s) = Xi_m;
+    end
+
+    % Group-average normalized spatial modes for topoplot visualization
+    Xi_bar_p = mean(Xi_al_p(:, :, valid_retained_subjs), 3, 'omitnan');
+    Xi_bar_p = Xi_bar_p ./ (vecnorm(Xi_bar_p) + eps);
+
+    % 3. Cross-subject permutation test for conserved spatial directions
+    true_sim_p = zeros(cfg.m, 1);
+    for k = 1:cfg.m
+        Uk = squeeze(Xi_al_p(:, k, valid_retained_subjs));
+        Sk = abs(Uk' * Uk);
+        true_sim_p(k) = mean(Sk(triu_mask_pow));
+    end
+
+    null_sim_p = zeros(cfg.m, n_perms_pow);
+    Xi_ret_p   = Xi_raw_p(:, :, valid_retained_subjs);
+    C_ret_p    = C_sub_p(:, :, valid_retained_subjs);
+
+    rng(cfg.seed + 999);
+    for p_idx = 1:n_perms_pow
+        Xi_n_raw = zeros(cfg.num_ch, cfg.m, n_ret_pow);
+        C_n_sum  = zeros(cfg.num_ch, cfg.num_ch);
+        for idx_s = 1:n_ret_pow
+            ch_perm = randperm(cfg.num_ch);
+            Xi_n_raw(:, :, idx_s) = Xi_ret_p(ch_perm, :, idx_s);
+            C_n_sum = C_n_sum + C_ret_p(ch_perm, ch_perm, idx_s);
+        end
+        C_n_m = (C_n_sum / n_ret_pow);
+        C_n_m = (C_n_m + C_n_m') / 2;
+        [Vn, Dn]  = eig(C_n_m, 'vector');
+        [~, on]   = sort(real(Dn), 'descend');
+        Xi_tmpl_n = real(Vn(:, on(1:cfg.m)));
+
+        Xi_n_m = zeros(cfg.num_ch, cfg.m, n_ret_pow);
+        for idx_s = 1:n_ret_pow
+            Xs_n   = Xi_n_raw(:, :, idx_s);
+            pn     = matchpairs(1 - abs(Xi_tmpl_n' * Xs_n), 10);
+            [~,po] = sort(pn(:, 1), 'ascend');
+            Xi_n_m(:, :, idx_s) = Xs_n(:, pn(po, 2)');
+        end
+        for k = 1:cfg.m
+            Uk = squeeze(Xi_n_m(:, k, :));
+            Sk = abs(Uk' * Uk);
+            null_sim_p(k, p_idx) = mean(Sk(triu_mask_pow));
+        end
+    end
+
+    p_vals_p = (1 + sum(null_sim_p >= true_sim_p, 2)) / (1 + n_perms_pow);
+    cons_p   = find((p_vals_p < alpha_cons_pow) & (true_sim_p >= min_sim_pow))';
+    if isempty(cons_p), cons_p = 1; end
+
+    fprintf('\n[%s] Conserved directions: %s (sim = %s, p = %s)\n', ...
+        upper(b_name), mat2str(cons_p), mat2str(round(true_sim_p', 3)), mat2str(round(p_vals_p', 4)));
+
+    % 4. Split-half resampling: PURE channel-channel covariance (sustained dropped)
+    G_sp_p    = nan(length(cfg.all_conds), cfg.nRep, num_sub);
+    logr_sp_p = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_sub);
+
+    for subj = valid_retained_subjs
+        Xi_stable = Xi_al_p(:, :, subj);
+
+        for rep = 1:cfg.nRep
+            rng(cfg.seed + rep + subj * 1000);
+            halfA_p = struct(); halfB_p = struct();
+            X_cat_A = [];
+
+            for c_p = 1:length(cfg.all_conds)
+                cond_p   = cfg.all_conds{c_p};
+                raw_cp   = cur_data.(cond_p){subj};
+                valid_cp = find(~isnan(squeeze(raw_cp(1, 1, :))));
+                perm_cp  = valid_cp(randperm(length(valid_cp)));
+                n_sub    = min(n_sub_half, floor(length(valid_cp) / 2));
+
+                halfA_p.(cond_p) = perm_cp(1:n_sub);
+                halfB_p.(cond_p) = perm_cp(n_sub + (1:n_sub));
+
+                pow_A   = mean(raw_cp(:, :, halfA_p.(cond_p)), 3, 'omitnan');
+                X_cpA   = pow_A(:, iWin);
+                X_cat_A = [X_cat_A, X_cpA - mean(X_cpA, 2, 'omitnan')]; %#ok<AGROW>
+            end
+
+            C_rep = covCentered(X_cat_A, zeros(cfg.num_ch, 1));
+            [V, D] = eig(C_rep, 'vector');
+            [~, o] = sort(real(D), 'descend');
+            Xi_r0  = real(V(:, o(1:cfg.m)));
+
+            pr = matchpairs(1 - abs(Xi_stable' * Xi_r0), 10);
+            [~, po] = sort(pr(:, 1), 'ascend');
+            Xi_rep  = Xi_r0(:, pr(po, 2)');
+            for k = 1:cfg.m
+                if dot(Xi_rep(:, k), Xi_stable(:, k)) < 0
+                    Xi_rep(:, k) = -Xi_rep(:, k);
+                end
+            end
+
+            % Held-out Half B of Cued (P1) — centered over iWin (no sustained component)
+            pow_B  = mean(cur_data.(cfg.ref_cond){subj}(:, :, halfB_p.(cfg.ref_cond)), 3, 'omitnan');
+            XB_d   = pow_B(:, iWin) - mean(pow_B(:, iWin), 2, 'omitnan');
+            v_ceil = sum((Xi_rep' * XB_d).^2, 2) / T_win;
+            V_ceil = sum(v_ceil(cons_p));
+
+            for c = 1:length(cfg.all_conds)
+                cond   = cfg.all_conds{c};
+                pow_k  = mean(cur_data.(cond){subj}(:, :, halfB_p.(cond)), 3, 'omitnan');
+                Xk_d   = pow_k(:, iWin) - mean(pow_k(:, iWin), 2, 'omitnan');
+
+                v_k    = sum((Xi_rep' * Xk_d).^2, 2) / T_win;
+                V_k    = sum(v_k(cons_p));
+                G_sp_p(c, rep, subj)       = V_k / (V_ceil + eps);
+                logr_sp_p(c, :, rep, subj) = log((v_k + eps) ./ (v_ceil + eps));
+            end
+        end
+    end
+
+    % Geometric mean across 50 split-half reps eliminates Jensen's ratio bias
+    % so Gain (G) is mathematically consistent with log(r_1)
+    G_subj_p    = exp(squeeze(mean(log(G_sp_p(:, :, valid_retained_subjs) + eps), 2, 'omitnan'))); % [5 x n_ret]
+    logr_subj_p = squeeze(mean(logr_sp_p(:, :, :, valid_retained_subjs), 3, 'omitnan'));           % [5 x m x n_ret]
+
+    pow_results.(b_name).G_subj     = G_subj_p;
+    pow_results.(b_name).logr_subj  = logr_subj_p;
+    pow_results.(b_name).cons_dirs  = cons_p;
+    pow_results.(b_name).p_vals     = p_vals_p;
+    pow_results.(b_name).true_sim   = true_sim_p;
+    pow_results.(b_name).Xi_aligned = Xi_al_p;
+    pow_results.(b_name).Xi_bar     = Xi_bar_p;
+
+    % Print concise Command Window summary
+    m_show = min(3, cfg.m);
+    fprintf('  Condition    | Gain (G +/- SEM)          | log(r_1..%d) [min 2-tail p, BH q]\n', m_show);
+    fprintf('  -------------------------------------------------------------------------------\n');
+    for c_i = 1:length(cfg.all_conds)
+        g_v = G_subj_p(c_i, :);
+        p_g = 1.0;
+        if c_i > 1, p_g = signrank(g_v, G_subj_p(1, :), 'tail', 'both'); end
+        p_lr = ones(1, m_show); m_lr = zeros(1, m_show);
+        for k = 1:m_show
+            dv = squeeze(logr_subj_p(c_i, k, :));
+            m_lr(k) = mean(dv, 'omitnan');
+            if c_i > 1, p_lr(k) = signrank(dv, 0, 'tail', 'both'); end
+        end
+        q_lr = local_bh_fdr_vec(p_lr);
+        [mp, bi] = min(p_lr);
+        fprintf('  %-12s | %.2f +/- %.2f (p=%.3f)    | [%+.2f, %+.2f] (min p=%.3f @ Xi_%d, q=%.3f)\n', ...
+            clean_name(cfg.all_conds{c_i}), mean(g_v,'omitnan'), std(g_v,0,'omitnan')/sqrt(n_ret_pow), ...
+            p_g, min(m_lr), max(m_lr), mp, bi, q_lr(bi));
+    end
+end
+
+save(fullfile(output_path, 'SingleTrialPower_25ms_Results.mat'), 'pow_results', 'valid_retained_subjs');
+
+%% =========================================================================
+%% FIGURE 5: SINGLE-TRIAL ALPHA & BETA POWER — PANEL A: GAIN | PANEL B: GEOMETRY
+%% (3x2 LAYOUT, OUTSIDE LEGENDS, EXTRA HEIGHT FOR BRACKETS & ROW 2 TITLES)
+%% =========================================================================
+fprintf('\nGenerating Figure 5: Single-Trial Power Gain (Panel A) & Geometry (Panel B, BH-FDR)...\n');
+
+m_plot_5       = min(3, cfg.m);
+pow_tick_lbls  = {'Alpha Power\newline(8–12 Hz)', 'Beta Power\newline(15–30 Hz)'};
+
+% Shared Y-limits for Panel A (Gain) with generous headroom for significance brackets
+all_g_5 = [pow_results.AlphaPower.G_subj(:); pow_results.BetaPower.G_subj(:)];
+all_g_5 = all_g_5(isfinite(all_g_5));
+ymax_5g = 7.8;
+
+% Shared Y-limits for Panel B (Geometry log r_i) with headroom for top brackets
+all_lr_5 = [reshape(pow_results.AlphaPower.logr_subj(:, 1:m_plot_5, :), [], 1); ...
+            reshape(pow_results.BetaPower.logr_subj(:,  1:m_plot_5, :), [], 1)];
+all_lr_5 = all_lr_5(isfinite(all_lr_5));
+ymin_5lr = min(-1.5, floor(min(all_lr_5) * 1.15 * 2) / 2);
+ymax_5lr = max( 1.65, ceil(max(all_lr_5) * 1.35 * 2) / 2);
+
+fig5 = figure('Units', 'pixels', 'Position', [40, 20, 1950, 1750], ...
+    'Name', 'Figure 5: Single-Trial Power Gain & Geometry', 'Color', 'w', 'Visible', 'off', ...
+    'PaperUnits', 'inches', 'PaperSize', [19.5, 17.5], ...
+    'PaperPosition', [0, 0, 19.5, 17.5], 'PaperPositionMode', 'manual');
+t5 = tiledlayout(3, 2, 'TileSpacing', 'loose', 'Padding', 'normal');
+
+% =========================================================================
+% ROW 1 — PANEL A: GLOBAL SUBSPACE GAIN (G)
+% =========================================================================
+conds_5A_del = [{'P1'}, cfg.group_A];
+conds_5A_om  = [{'P1'}, cfg.group_B];
+idx_P1_5     = find(strcmp(cfg.all_conds, 'P1'));
+
+for col_idx = 1:2
+    if col_idx == 1
+        conds_p  = conds_5A_del;
+        ttl_gain = 'A. Global Gain (G) — Delivered';
+    else
+        conds_p  = conds_5A_om;
+        ttl_gain = 'Global Gain (G) — Omitted / Delayed';
+    end
+    nC = length(conds_p);
+
+    ax_g = nexttile(t5); hold(ax_g, 'on');
+    set(ax_g, 'FontSize', 18, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
+    xline(ax_g, 1.5, ':', 'Color', [0.82 0.82 0.82], 'LineWidth', 1.3, 'HandleVisibility', 'off');
+    h_ref_g = yline(ax_g, 1.0, 'k--', 'LineWidth', 2.0, 'DisplayName', 'Cued Baseline (1.0)');
+
+    gw      = min(0.75, nC / (nC + 1.5));
+    get_xg  = @(b, i) b - gw/2 + (2*i - 1) * gw / (2*nC);
+    vhw_g   = (gw / (2 * nC)) * 0.80;
+    h_lgd_g = gobjects(1, nC);
+
+    for b = 1:2
+        G_mat = pow_results.(pow_bands{b}).G_subj;
+        Y_top = zeros(1, nC);
+
+        for i = 1:nC
+            c_key = conds_p{i};
+            c_idx = find(strcmp(cfg.all_conds, c_key));
+            col_c = cond_colors(c_key);
+            xp    = get_xg(b, i);
+
+            pts = G_mat(c_idx, :); pts = pts(isfinite(pts));
+            if isempty(pts), continue; end
+            Y_top(i) = max(pts);
+
+            if length(pts) > 2 && std(pts) > 1e-4
+                [fd, yv] = ksdensity(pts);
+                ok = (yv >= 0) & (yv <= ymax_5g * 0.97);
+                fd = fd(ok); yv = yv(ok);
+                if ~isempty(fd) && max(fd) > 0
+                    fn = (fd / max(fd)) * vhw_g;
+                    hp = fill(ax_g, [xp - fn, fliplr(xp + fn)], [yv, fliplr(yv)], col_c, ...
+                        'FaceAlpha', 0.28, 'EdgeColor', col_c, 'LineWidth', 1.4, ...
+                        'DisplayName', clean_name(c_key));
+                    vis = yv(fn > 0.05 * vhw_g);
+                    if ~isempty(vis), Y_top(i) = max(Y_top(i), max(vis)); end
+                    if b == 1, h_lgd_g(i) = hp; else, hp.HandleVisibility = 'off'; end
+                end
+            end
+
+            rng(900 * col_idx + 40 * b + i);
+            xj = xp + (rand(size(pts)) - 0.5) * (vhw_g * 0.80);
+            hs = scatter(ax_g, xj, pts, 38, col_c, 'filled', ...
+                'MarkerFaceAlpha', 0.80, 'MarkerEdgeColor', 'k', 'LineWidth', 0.5, ...
+                'DisplayName', clean_name(c_key));
+            if b == 1 && ~isgraphics(h_lgd_g(i)), h_lgd_g(i) = hs; else, hs.HandleVisibility = 'off'; end
+
+            mv = mean(pts); sev = std(pts) / sqrt(length(pts));
+            plot(ax_g, [xp - vhw_g*0.75, xp + vhw_g*0.75], [mv, mv], 'k-', 'LineWidth', 2.6, 'HandleVisibility', 'off');
+            errorbar(ax_g, xp, mv, sev, 'k', 'LineStyle', 'none', 'LineWidth', 1.8, 'CapSize', 4, 'HandleVisibility', 'off');
+        end
+
+        % Two-tailed Wilcoxon signed-rank tests vs. Cued (P1)
+        y_curr = min(max(Y_top) + ymax_5g * 0.04, ymax_5g * 0.86);
+        for i = 2:nC
+            c_idx = find(strcmp(cfg.all_conds, conds_p{i}));
+            p_val = signrank(G_mat(c_idx, :), G_mat(idx_P1_5, :), 'tail', 'both');
+            if p_val < 0.05
+                x1 = get_xg(b, 1); x2 = get_xg(b, i);
+                hb = ymax_5g * 0.018;
+                plot(ax_g, [x1, x1, x2, x2], [y_curr, y_curr + hb, y_curr + hb, y_curr], 'k-', 'LineWidth', 1.6, 'HandleVisibility', 'off');
+                st = '*'; if p_val < 0.01, st = '**'; end; if p_val < 0.001, st = '***'; end
+                text(ax_g, mean([x1, x2]), y_curr + hb * 1.15, st, 'FontSize', 22, 'FontWeight', 'bold', ...
+                    'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom');
+                y_curr = y_curr + ymax_5g * 0.085;
+            end
+        end
+    end
+
+    xlim(ax_g, [0.45, 2.55]); ylim(ax_g, [0, ymax_5g]);
+    xticks(ax_g, 1:2); xticklabels(ax_g, pow_tick_lbls);
+    title(ax_g, ttl_gain, 'FontSize', 20, 'FontWeight', 'bold');
+    if col_idx == 1, ylabel(ax_g, 'Global Subspace Gain (G)', 'FontSize', 20, 'FontWeight', 'bold'); end
+    legend(ax_g, [h_lgd_g(isgraphics(h_lgd_g)), h_ref_g], 'Location', 'eastoutside', 'Box', 'on', 'FontSize', 14);
+    grid(ax_g, 'on'); box(ax_g, 'off');
+end
+
+% =========================================================================
+% ROWS 2 & 3 — PANEL B: SUBSPACE GEOMETRY log(r_i) (BH-FDR q_dirs STARS)
+% =========================================================================
+dx_5b  = [-0.18, +0.18];
+vhw_5b = 0.14;
+
+for b = 1:2
+    b_name  = pow_bands{b};
+    b_title = pow_titles{b};
+    s_data  = pow_results.(b_name).logr_subj; % [5 x m x n_ret]
+
+    for col_idx = 1:2
+        if col_idx == 1
+            cond_grp = cfg.group_A;
+            if b == 1
+                ttl_geom = sprintf('B. Geometry log(r_i) — %s (Delivered, FDR)', b_title);
+            else
+                ttl_geom = sprintf('%s — Delivered (FDR)', b_title);
+            end
+        else
+            cond_grp = cfg.group_B;
+            ttl_geom = sprintf('%s — Omitted / Delayed (FDR)', b_title);
+        end
+
+        ax_lr = nexttile(t5); hold(ax_lr, 'on');
+        set(ax_lr, 'FontSize', 18, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
+        h_ref_lr = yline(ax_lr, 0, 'k--', 'LineWidth', 2.0, 'DisplayName', 'Cued Baseline (0)');
+        for kd = 1:(m_plot_5 - 1)
+            xline(ax_lr, kd + 0.5, ':', 'Color', [0.82 0.82 0.82], 'LineWidth', 1.2, 'HandleVisibility', 'off');
+        end
+
+        h_lgd_lr = gobjects(1, length(cond_grp));
+        for i = 1:length(cond_grp)
+            c_key = cond_grp{i};
+            c_idx = find(strcmp(cfg.all_conds, c_key));
+            col_c = cond_colors(c_key);
+ymax_5lr
+            p_dirs = ones(1, m_plot_5);
+            y_top  = zeros(1, m_plot_5);
+
+            for k = 1:m_plot_5
+                xp  = k + dx_5b(i);
+                pts = squeeze(s_data(c_idx, k, :));
+                pts = pts(isfinite(pts));
+                if isempty(pts), continue; end
+                y_top(k) = max(pts);
+
+                if length(pts) > 2 && std(pts) > 1e-4
+                    [fd, yv] = ksdensity(pts);
+                    ok = (yv >= ymin_5lr * 0.96) & (yv <= ymax_5lr * 0.78);
+                    fd = fd(ok); yv = yv(ok);
+                    if ~isempty(fd) && max(fd) > 0
+                        fn = (fd / max(fd)) * vhw_5b;
+                        hp = fill(ax_lr, [xp - fn, fliplr(xp + fn)], [yv, fliplr(yv)], col_c, ...
+                            'FaceAlpha', 0.28, 'EdgeColor', col_c, 'LineWidth', 1.4, ...
+                            'DisplayName', clean_name(c_key));
+                        vis = yv(fn > 0.05 * vhw_5b);
+                        if ~isempty(vis), y_top(k) = max(y_top(k), max(vis)); end
+                        if k == 1, h_lgd_lr(i) = hp; else, hp.HandleVisibility = 'off'; end
+                    end
+                end
+
+                rng(1100 * b + 100 * col_idx + 10 * k + i);
+                xj = xp + (rand(size(pts)) - 0.5) * (vhw_5b * 0.80);
+                hs = scatter(ax_lr, xj, pts, 38, col_c, 'filled', ...
+                    'MarkerFaceAlpha', 0.80, 'MarkerEdgeColor', 'k', 'LineWidth', 0.5, ...
+                    'DisplayName', clean_name(c_key));
+                if k == 1 && ~isgraphics(h_lgd_lr(i)), h_lgd_lr(i) = hs; else, hs.HandleVisibility = 'off'; end
+
+                mv = mean(pts); sev = std(pts) / sqrt(length(pts));
+                plot(ax_lr, [xp - vhw_5b*0.75, xp + vhw_5b*0.75], [mv, mv], 'k-', 'LineWidth', 2.6, 'HandleVisibility', 'off');
+                errorbar(ax_lr, xp, mv, sev, 'k', 'LineStyle', 'none', 'LineWidth', 1.8, 'CapSize', 4, 'HandleVisibility', 'off');
+
+                if length(pts) > 1
+                    p_dirs(k) = signrank(pts, 0, 'tail', 'both');
+                end
+            end
+
+            % BH-FDR corrected significance stars (q_dirs)
+            q_dirs = local_bh_fdr_vec(p_dirs);
+            for k = 1:m_plot_5
+                stat_v = q_dirs(k);
+                if stat_v < 0.05
+                    xp = k + dx_5b(i);
+                    st = '*'; if stat_v < 0.01, st = '**'; end; if stat_v < 0.001, st = '***'; end
+                    by = min(max(y_top(k) + 0.12, ymax_5lr * 0.65), ymax_5lr * 0.84);
+                    bt = by - 0.08;
+                    plot(ax_lr, [xp - vhw_5b*0.95, xp - vhw_5b*0.95, xp + vhw_5b*0.95, xp + vhw_5b*0.95], ...
+                        [bt, by, by, bt], 'k-', 'LineWidth', 2.2, 'HandleVisibility', 'off');
+                    text(ax_lr, xp, by + 0.02, st, 'FontSize', 24, 'FontWeight', 'bold', ...
+                        'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', 'Color', 'k');
+                end
+            end
+        end
+
+        xlim(ax_lr, [0.4, m_plot_5 + 0.6]); ylim(ax_lr, [ymin_5lr, ymax_5lr]);
+        xticks(ax_lr, 1:m_plot_5);
+        title(ax_lr, ttl_geom, 'FontSize', 20, 'FontWeight', 'bold');
+        if col_idx == 1, ylabel(ax_lr, 'log(r_i)', 'FontSize', 20, 'FontWeight', 'bold'); end
+        if b == 1
+            xticklabels(ax_lr, {});
+            legend(ax_lr, [h_lgd_lr(isgraphics(h_lgd_lr)), h_ref_lr], 'Location', 'eastoutside', 'Box', 'on', 'FontSize', 14);
+        else
+            xticklabels(ax_lr, arrayfun(@(d) sprintf('\\xi_%d', d), 1:m_plot_5, 'UniformOutput', false));
+            xlabel(ax_lr, 'Spatial Direction', 'FontSize', 20, 'FontWeight', 'bold');
+        end
+        grid(ax_lr, 'on'); box(ax_lr, 'off');
+    end
+end
+
+set(fig5, 'Color', 'w', 'InvertHardcopy', 'off');
+save_fig5 = fullfile(output_path, 'Figure_5_SingleTrialPower_Gain_Geometry');
+exportgraphics(fig5, [save_fig5, '_600ppi.png'], 'Resolution', 600, 'BackgroundColor', 'white');
+exportgraphics(fig5, [save_fig5, '.svg'], 'ContentType', 'vector');
+fprintf('  -> Successfully saved Figure 5: %s\n', [save_fig5, '_600ppi.png']);
+close(fig5);
+
+%% =========================================================================
+%% FIGURE 5 COMPANION: ALPHA & BETA POWER SPATIAL MODE TOPOPLOTS (Xi_1..Xi_3)
+%% =========================================================================
+fprintf('\nGenerating Figure 5 Companion: Alpha & Beta Single-Trial Power Topoplots...\n');
+orig_warn_5t = warning('off', 'all');
+
+fig5t_w = 360 * m_plot_5 + 260;
+fig5t_h = 780;
+fig5_topo = figure('Units', 'pixels', 'Position', [100, 100, fig5t_w, fig5t_h], ...
+    'Name', 'Figure 5 Companion: Single-Trial Power Spatial Modes', 'Color', 'w', 'Visible', 'off', ...
+    'PaperUnits', 'inches', 'PaperSize', [fig5t_w/100, fig5t_h/100], ...
+    'PaperPosition', [0, 0, fig5t_w/100, fig5t_h/100], 'PaperPositionMode', 'manual');
+
+clim_5t = [-0.4, 0.4];
+left_5t = 0.11; right_5t = 0.14; top_5t = 0.10; bot_5t = 0.06;
+gapx_5t = 0.03; gapy_5t = 0.12;
+col_w_5t = (1 - left_5t - right_5t - (m_plot_5 - 1) * gapx_5t) / m_plot_5;
+row_h_5t = (1 - top_5t  - bot_5t   - gapy_5t) / 2;
+
+for b = 1:2
+    b_name   = pow_bands{b};
+    ev_name  = evoked_equiv{b};
+    Xi_bar_p = pow_results.(b_name).Xi_bar;
+    sim_p    = pow_results.(b_name).true_sim;
+    pval_p   = pow_results.(b_name).p_vals;
+
+    % Load evoked spatial modes (if available) to quantify Power vs. Evoked mode similarity
+    ev_file   = fullfile(output_path, 'group', ev_name, 'Universal_5D', 'subj_subj_similarity.mat');
+    has_ev_xi = false;
+    if exist(ev_file, 'file')
+        ev_tmp = load(ev_file, 'Xi_aligned');
+        if isfield(ev_tmp, 'Xi_aligned')
+            Xi_ev_bar = mean(ev_tmp.Xi_aligned(:, :, valid_retained_subjs), 3, 'omitnan');
+            Xi_ev_bar = Xi_ev_bar ./ (vecnorm(Xi_ev_bar) + eps);
+            has_ev_xi = true;
+        end
+    end
+
+    y_pos = bot_5t + (2 - b) * (row_h_5t + gapy_5t);
+
+    for k = 1:m_plot_5
+        x_pos = left_5t + (k - 1) * (col_w_5t + gapx_5t);
+        ax_t  = axes('Parent', fig5_topo, 'Position', [x_pos, y_pos, col_w_5t, row_h_5t], 'Color', 'w');
+
+        xi_k = Xi_bar_p(:, k);
+        topoplot(xi_k, EEG.chanlocs, 'maplimits', clim_5t, ...
+            'electrodes', 'on', 'style', 'map', 'shading', 'interp', 'colormap', parula(256));
+        colormap(ax_t, parula(256)); clim(ax_t, clim_5t);
+
+        if has_ev_xi
+            [max_ev_cos, best_ev_k] = max(abs(Xi_ev_bar(:, 1:m_plot_5)' * xi_k));
+            ttl_str = sprintf('\\xi_%d  (sim=%.2f, p=%.3f)\nmax |cos| vs evoked \\xi_%d = %.2f', ...
+                k, sim_p(k), pval_p(k), best_ev_k, max_ev_cos);
+        else
+            ttl_str = sprintf('\\xi_%d  (sim=%.2f, p=%.3f)', k, sim_p(k), pval_p(k));
+        end
+        title(ax_t, ttl_str, 'FontSize', 14, 'FontWeight', 'bold');
+
+        if k == 1
+            text(ax_t, -0.78, 0, pow_short_lbls{b}, 'Rotation', 90, ...
+                'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', ...
+                'FontSize', 18, 'FontWeight', 'bold', 'Clipping', 'off');
+        end
+    end
+end
+
+% Shared colorbar on the right
+x_cb5t = 1 - right_5t + 0.025;
+ax_cb5 = axes('Parent', fig5_topo, 'Position', [x_cb5t, bot_5t + 0.04, 0.020, 1 - top_5t - bot_5t - 0.08], 'Visible', 'off');
+colormap(ax_cb5, parula(256)); clim(ax_cb5, clim_5t);
+cb5t = colorbar(ax_cb5, 'Position', [x_cb5t, bot_5t + 0.04, 0.020, 1 - top_5t - bot_5t - 0.08]);
+cb5t.Limits           = clim_5t;
+cb5t.Ticks            = -0.4 : 0.2 : 0.4;
+cb5t.FontSize         = 15;
+cb5t.Label.String     = 'Spatial Weight (a.u.)';
+cb5t.Label.FontSize   = 18;
+cb5t.Label.FontWeight = 'bold';
+
+all_ax_5t = findall(fig5_topo, 'type', 'axes');
+for a = 1:length(all_ax_5t), colormap(all_ax_5t(a), parula(256)); end
+set(fig5_topo, 'Color', 'w', 'InvertHardcopy', 'off');
+set(fig5_topo, 'PaperUnits', 'inches', 'PaperSize', [fig5t_w/100, fig5t_h/100], ...
+    'PaperPosition', [0, 0, fig5t_w/100, fig5t_h/100], 'PaperPositionMode', 'manual');
+
+save_fig5t = fullfile(output_path, 'Figure_5_SingleTrialPower_Topoplots');
+exportgraphics(fig5_topo, [save_fig5t, '_600ppi.png'], 'Resolution', 600, 'BackgroundColor', 'white');
+exportgraphics(fig5_topo, [save_fig5t, '.svg'], 'ContentType', 'vector');
+fprintf('  -> Successfully saved Figure 5 Topoplots: %s\n', [save_fig5t, '_600ppi.png']);
+close(fig5_topo);
+warning(orig_warn_5t);
 
 %% =========================================================================
 %% LOCAL HELPER FUNCTIONS FOR FIGURE 1B WILCOXON BARS
