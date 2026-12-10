@@ -61,8 +61,7 @@ set(fig5, 'Color', 'w', 'InvertHardcopy', 'off');
 save_fig5 = fullfile(output_path, 'Figure_5_SingleTrialPower_Gain_Geometry');
 exportgraphics(fig5, [save_fig5, '_600ppi.png'], 'Resolution', 600, 'BackgroundColor', 'white');
 exportgraphics(fig5, [save_fig5, '.svg'], 'ContentType', 'vector');
-fprintf('  -> Successfully saved Figure 5: %s
-', [save_fig5, '_600ppi.png']);
+fprintf('  -> Successfully saved Figure 5: %s', [save_fig5, '_600ppi.png']);
 close(fig5);
 
 % --- 2. COMPANION TOPOPLOTS FOR ALPHA & BETA POWER MODES ---
@@ -73,9 +72,7 @@ end
 function plot_fig5_panel_a_gain(parent_layout, cfg, pow_results, cond_colors, clean_name, col_idx, ymax_5g)
 % Renders one column (Delivered = 1, Omitted/Delayed = 2) of Figure 5 Panel A (Global Gain G).
 pow_bands     = {'AlphaPower', 'BetaPower'};
-pow_tick_lbls = {'Alpha Power
-ewline(8–12 Hz)', 'Beta Power
-ewline(15–30 Hz)'};
+pow_tick_lbls = {'Alpha Powerewline(8–12 Hz)', 'Beta Powerewline(15–30 Hz)'};
 idx_P1_5      = find(strcmp(cfg.all_conds, 'P1'));
 
 if col_idx == 1
@@ -325,8 +322,7 @@ for b = 1:2
 
         if has_ev_xi
             [max_ev_cos, best_ev_k] = max(abs(Xi_ev_bar(:, 1:m_plot_5)' * xi_k));
-            ttl_str = sprintf('\xi_%d  (sim=%.2f, p=%.3f)
-max |cos| vs evoked \xi_%d = %.2f', ...
+            ttl_str = sprintf('\xi_%d  (sim=%.2f, p=%.3f)max |cos| vs evoked \xi_%d = %.2f', ...
                 k, sim_p(k), pval_p(k), best_ev_k, max_ev_cos);
         else
             ttl_str = sprintf('\xi_%d  (sim=%.2f, p=%.3f)', k, sim_p(k), pval_p(k));
@@ -361,8 +357,7 @@ set(fig5_topo, 'PaperUnits', 'inches', 'PaperSize', [fig5t_w/100, fig5t_h/100], 
 save_fig5t = fullfile(output_path, 'Figure_5_SingleTrialPower_Topoplots');
 exportgraphics(fig5_topo, [save_fig5t, '_600ppi.png'], 'Resolution', 600, 'BackgroundColor', 'white');
 exportgraphics(fig5_topo, [save_fig5t, '.svg'], 'ContentType', 'vector');
-fprintf('  -> Successfully saved Figure 5 Topoplots: %s
-', [save_fig5t, '_600ppi.png']);
+fprintf('  -> Successfully saved Figure 5 Topoplots: %s', [save_fig5t, '_600ppi.png']);
 close(fig5_topo);
 warning(orig_warn_5t);
 end

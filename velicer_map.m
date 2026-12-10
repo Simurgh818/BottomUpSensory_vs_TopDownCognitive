@@ -1,62 +1,45 @@
-function [num_factors, map_values] = velicer_map(data, quiet)
-% VELICER_MAP Determines the number of factors to retain using Velicer's MAP test.
-%
-% Inputs:
-%   data  - An (n x p) matrix of raw data (n observations, p variables).
-%   quiet - Boolean flag. Set to true to suppress plotting (default: false).
+function [num_factors, map_values] = velicer_map(data)
+% VELICER_MAP Determines the number of factors to retain using Velicer's (1976) MAP test.
+%   data: [n_observations x p_channels] matrix
 
-    if nargin < 2
-        quiet = false; % Default is to show the plot
+data = double(data);
+data = data(all(isfinite(data), 2), :); % Drop any rows with NaN/Inf
+
+R = corrcoef(data);
+R = (R + R') / 2; % Enforce exact symmetry
+p = size(R, 1);
+
+[V, D] = eig(R);
+[evals, idx] = sort(real(diag(D)), 'descend');
+V = real(V(:, idx));
+evals = max(evals, 0);
+
+% Principal component loading matrix A = V * sqrt(D)
+A = V * diag(sqrt(evals));
+
+map_values = nan(p, 1);
+
+% Step 0: Average squared off-diagonal correlation (0 factors partialled out)
+R0 = R - diag(diag(R));
+map_values(1) = sum(R0(:).^2) / (p * (p - 1));
+
+% Steps 1 to p-1: Partial out m components
+for m = 1:(p - 1)
+    A_m = A(:, 1:m);
+    C_star = R - (A_m * A_m');
+    d = real(diag(C_star));
+
+    % Stop if residual variance hits machine precision (e.g., rank-31 average-referenced EEG)
+    if any(d <= 1e-8)
+        break;
     end
 
-    % 1. Compute the correlation matrix
-    R = corrcoef(data);
-    p = size(R, 1);
-    
-    % 2. Perform Eigenvalue Decomposition
-    [eigvec, eigval_mat] = eig(R);
-    eigval = diag(eigval_mat);
-    
-    % Sort eigenvalues and eigenvectors in descending order
-    [eigval, idx] = sort(eigval, 'descend');
-    eigvec = eigvec(:, idx);
-    
-    % Initialize array to store the MAP values
-    map_values = zeros(1, p);
-    
-    % 3. Step 0: Calculate average squared correlation (no factors partialled out)
-    R_off_diag = R - eye(p);
-    map_values(1) = sum(R_off_diag(:).^2) / (p * (p - 1));
-    
-    % 4. Loop to partial out 1 to p-1 components
-    for m = 1:(p-1)
-        A = eigvec(:, 1:m) * diag(sqrt(eigval(1:m)));
-        part_cov = R - (A * A');
-        d = diag(part_cov);
-        inv_sqrt_d = diag(1 ./ sqrt(d));
-        R_partial = inv_sqrt_d * part_cov * inv_sqrt_d;
-        R_partial_off = R_partial - eye(p);
-        map_values(m+1) = sum(R_partial_off(:).^2) / (p * (p - 1));
-    end
-    
-    % 5. Find the minimum MAP value
-    [min_val, min_idx] = min(map_values);
-    num_factors = min_idx - 1;
-    
-    % 6. Optional: Plot the results to visualize the minimum
-    if ~quiet
-        figure('Position',[50 50 800 500]);
-        plot(0:(p-1), map_values, '-o', 'LineWidth', 2, 'MarkerFaceColor', 'b');
-        hold on;
-        plot(num_factors, map_values(min_idx), 'rp', 'MarkerSize', 12, 'MarkerFaceColor', 'r'); 
-        coordinate_text = sprintf('  Min: (%d, %.4f)', num_factors, min_val);
-        text(num_factors, 0.2, coordinate_text, 'VerticalAlignment', 'top', ...
-            'HorizontalAlignment', 'center', 'FontSize', 26, 'FontWeight', 'bold', 'Color', 'r');
-        xlabel('Number of Factors Retained');
-        ylabel('Avg. Sqrd. Partial Corr.');
-        title('Velicer''s MAP Test');
-        legend('MAP Values', 'Minimum (Optimal Factors)');
-        set(gca,'FontSize',24);
-        grid on; hold off;
-    end
+    inv_sqrt_d = diag(1 ./ sqrt(d));
+    R_star = inv_sqrt_d * C_star * inv_sqrt_d;
+    R_star = R_star - diag(diag(R_star)); % Zero out diagonal
+    map_values(m + 1) = sum(R_star(:).^2) / (p * (p - 1));
+end
+
+[~, min_idx] = min(map_values, [], 'omitnan');
+num_factors = max(1, min_idx - 1); % Convert 1-based index back to 0-based factor count
 end
