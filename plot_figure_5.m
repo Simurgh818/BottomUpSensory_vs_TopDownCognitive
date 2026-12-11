@@ -2,7 +2,7 @@ function plot_figure_5(fig_data)
 % PLOT_FIGURE_5 Generates Figure 5 (Single-Trial Alpha & Beta Power Gain +
 % BH-FDR Geometry) and Figure 5 Companion Topoplots, with helper routines for
 % individual subplot rendering. Can be called with `fig_data` from
-% `condition_subspace_cov_v2.m` or run standalone from saved `.mat` files.
+% `condition_subspace_cov_v2_4.m` or run standalone from saved `.mat` files.
 
 if nargin < 1 || isempty(fig_data)
     fig_data = local_load_fallback_fig_data();
@@ -61,7 +61,7 @@ set(fig5, 'Color', 'w', 'InvertHardcopy', 'off');
 save_fig5 = fullfile(output_path, 'Figure_5_SingleTrialPower_Gain_Geometry');
 exportgraphics(fig5, [save_fig5, '_600ppi.png'], 'Resolution', 600, 'BackgroundColor', 'white');
 exportgraphics(fig5, [save_fig5, '.svg'], 'ContentType', 'vector');
-fprintf('  -> Successfully saved Figure 5: %s', [save_fig5, '_600ppi.png']);
+fprintf('  -> Successfully saved Figure 5: %s\n', [save_fig5, '_600ppi.png']);
 close(fig5);
 
 % --- 2. COMPANION TOPOPLOTS FOR ALPHA & BETA POWER MODES ---
@@ -72,7 +72,7 @@ end
 function plot_fig5_panel_a_gain(parent_layout, cfg, pow_results, cond_colors, clean_name, col_idx, ymax_5g)
 % Renders one column (Delivered = 1, Omitted/Delayed = 2) of Figure 5 Panel A (Global Gain G).
 pow_bands     = {'AlphaPower', 'BetaPower'};
-pow_tick_lbls = {'Alpha Powerewline(8–12 Hz)', 'Beta Powerewline(15–30 Hz)'};
+pow_tick_lbls = {'Alpha (8–12 Hz)', 'Beta (15–30 Hz)'};
 idx_P1_5      = find(strcmp(cfg.all_conds, 'P1'));
 
 if col_idx == 1
@@ -138,7 +138,10 @@ for b = 1:2
     y_curr = min(max(Y_top) + ymax_5g * 0.04, ymax_5g * 0.86);
     for i = 2:nC
         c_idx = find(strcmp(cfg.all_conds, conds_p{i}));
-        p_val = signrank(G_mat(c_idx, :), G_mat(idx_P1_5, :), 'tail', 'both');
+        lg_vec = logG_mat(c_idx, :);
+        lg_vec = lg_vec(isfinite(lg_vec));
+        if length(lg_vec) < 2, continue; end
+        p_val = signrank(lg_vec, 0, 'tail', 'both');
         if p_val < 0.05
             x1 = get_xg(b, 1); x2 = get_xg(b, i);
             hb = ymax_5g * 0.018;
@@ -263,7 +266,7 @@ if b == 1
     xticklabels(ax_lr, {});
     legend(ax_lr, [h_lgd_lr(isgraphics(h_lgd_lr)), h_ref_lr], 'Location', 'eastoutside', 'Box', 'on', 'FontSize', 14);
 else
-    xticklabels(ax_lr, arrayfun(@(d) sprintf('\xi_%d', d), 1:m_plot_5, 'UniformOutput', false));
+    xticklabels(ax_lr, arrayfun(@(d) sprintf('\\xi_%d', d), 1:m_plot_5, 'UniformOutput', false));
     xlabel(ax_lr, 'Spatial Direction', 'FontSize', 20, 'FontWeight', 'bold');
 end
 grid(ax_lr, 'on'); box(ax_lr, 'off');
@@ -275,9 +278,7 @@ function plot_fig5_companion_topoplots(output_path, valid_subjs, chanlocs, pow_r
 orig_warn_5t = warning('off', 'all');
 pow_bands      = {'AlphaPower', 'BetaPower'};
 evoked_equiv   = {'Alpha', 'Beta'};
-pow_short_lbls = {sprintf('Alpha Power
-(8–12 Hz)'), sprintf('Beta Power
-(15–30 Hz)')};
+pow_short_lbls = {sprintf('Alpha Power\n(8–12 Hz)'), sprintf('Beta Power\n(15–30 Hz)')};
 
 fig5t_w = 360 * m_plot_5 + 260;
 fig5t_h = 780;
@@ -322,10 +323,10 @@ for b = 1:2
 
         if has_ev_xi
             [max_ev_cos, best_ev_k] = max(abs(Xi_ev_bar(:, 1:m_plot_5)' * xi_k));
-            ttl_str = sprintf('\xi_%d  (sim=%.2f, p=%.3f)max |cos| vs evoked \xi_%d = %.2f', ...
+            ttl_str = sprintf('\\xi_%d  (sim=%.2f, p=%.3f)\nmax |cos| vs evoked \\xi_%d = %.2f', ...
                 k, sim_p(k), pval_p(k), best_ev_k, max_ev_cos);
         else
-            ttl_str = sprintf('\xi_%d  (sim=%.2f, p=%.3f)', k, sim_p(k), pval_p(k));
+            ttl_str = sprintf('\\xi_%d  (sim=%.2f, p=%.3f)', k, sim_p(k), pval_p(k));
         end
         title(ax_t, ttl_str, 'FontSize', 14, 'FontWeight', 'bold');
 
@@ -357,7 +358,7 @@ set(fig5_topo, 'PaperUnits', 'inches', 'PaperSize', [fig5t_w/100, fig5t_h/100], 
 save_fig5t = fullfile(output_path, 'Figure_5_SingleTrialPower_Topoplots');
 exportgraphics(fig5_topo, [save_fig5t, '_600ppi.png'], 'Resolution', 600, 'BackgroundColor', 'white');
 exportgraphics(fig5_topo, [save_fig5t, '.svg'], 'ContentType', 'vector');
-fprintf('  -> Successfully saved Figure 5 Topoplots: %s', [save_fig5t, '_600ppi.png']);
+fprintf('  -> Successfully saved Figure 5 Topoplots: %s\n', [save_fig5t, '_600ppi.png']);
 close(fig5_topo);
 warning(orig_warn_5t);
 end
@@ -402,7 +403,7 @@ elseif exist('H:\', 'dir')
 elseif exist('G:\', 'dir')
     base_out = 'C:\Users\sdabiri\OneDrive - Georgia Institute of Technology\Dr. Sederberg MaTRIX Lab\Research Paper\';
 else
-    error('plot_figure_5:NoData', 'Pass fig_data or run condition_subspace_cov_v2 first.');
+    error('plot_figure_5:NoData', 'Pass fig_data or run condition_subspace_cov_v2_4 first.');
 end
 out_p = fullfile(base_out, 'ch-ch_cov');
 ws_f  = fullfile(out_p, 'manuscript_figure_data.mat');

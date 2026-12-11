@@ -54,7 +54,12 @@ for b = 1:length(plot_bands)
     end
     n_b_dirs = length(b_dirs);
 
-    G_mat  = aggregate_G.(b_name).cohort(1).subj_data;
+    G_mat = aggregate_G.(b_name).cohort(1).subj_data;
+    if isfield(aggregate_G.(b_name).cohort(1), 'subj_log_data')
+        logG_mat = aggregate_G.(b_name).cohort(1).subj_log_data;
+    else
+        logG_mat = log(G_mat + eps);
+    end
     LR_mat = aggregate_log_r.(b_name).cohort(1).subj_data;
     LT_mat = aggregate_lat.(b_name).cohort(1).subj_dir_data;
     SU_mat = aggregate_sust.(b_name).cohort(1).subj_dir_data;
@@ -63,14 +68,14 @@ for b = 1:length(plot_bands)
         c_str  = cfg.all_conds{c_i};
         c_disp = clean_name(c_str);
 
-        % 1. Global Gain
-        g_vals = G_mat(c_i, :);
-        g_ref  = G_mat(1, :);
-        p_g    = 1.000;
+        % 1. Global Gain (display geometric-mean G +/- SEM; test log(G) vs. 0)
+        g_vals    = G_mat(c_i, :);
+        logg_vals = logG_mat(c_i, :);
+        p_g       = 1.000;
         if c_i > 1
-            vg = isfinite(g_vals) & isfinite(g_ref);
+            vg = isfinite(logg_vals);
             if sum(vg) > 1
-                p_g = signrank(g_vals(vg), g_ref(vg), 'tail', 'both');
+                p_g = signrank(logg_vals(vg), 0, 'tail', 'both');
             end
         end
         g_str = sprintf('%.2f +/- %.2f (p=%.3f)', ...
@@ -301,16 +306,21 @@ fprintf('  -> Saved Per-Direction Log(r) Supplemental Table 2 to:\n     %s\n', c
 %% =========================================================================
 %% SUPPLEMENTAL TABLE 3: PER-CONDITION BAYES FACTORS (BF01) FOR BETA GAIN
 %% =========================================================================
-fprintf('\n--- BAYES FACTOR (BF_01, Evidence for Null Stability) IN BETA BAND ---\n');
+fprintf('\n--- BAYES FACTOR (BF_01, Evidence for Null Stability) IN BETA BAND (ON log G) ---\n');
 G_beta_subjs = aggregate_G.Beta.cohort(1).subj_data;
+if isfield(aggregate_G.Beta.cohort(1), 'subj_log_data')
+    logG_beta_subjs = aggregate_G.Beta.cohort(1).subj_log_data;
+else
+    logG_beta_subjs = log(G_beta_subjs + eps);
+end
 n_s = size(G_beta_subjs, 2);
 for c_i = 2:length(cfg.all_conds)
-    diff_G = G_beta_subjs(c_i, :) - G_beta_subjs(1, :);
-    [~, ~, ~, stats_t] = ttest(diff_G, 0);
-    p_sr_2t = signrank(G_beta_subjs(c_i, :), G_beta_subjs(1, :), 'tail', 'both');
-    bf01_G = sqrt(n_s) * (1 + (stats_t.tstat^2) / (n_s - 1))^(-n_s / 2);
-    fprintf('Beta Gain %-12s vs P1: Mean G = %.3f | 2-tailed signrank p = %.3f | t = %+.2f | BF_01 = %.2f\n', ...
-        cfg.all_conds{c_i}, mean(G_beta_subjs(c_i, :)), p_sr_2t, stats_t.tstat, bf01_G);
+    lg_vec = logG_beta_subjs(c_i, :);
+    [~, ~, ~, stats_t] = ttest(lg_vec, 0);
+    p_sr_2t = signrank(lg_vec, 0, 'tail', 'both');
+    bf01_G  = sqrt(n_s) * (1 + (stats_t.tstat^2) / (n_s - 1))^(-n_s / 2);
+    fprintf('Beta Gain %-12s vs P1: Mean G = %.3f (mean logG = %+.3f) | 2-tailed signrank p = %.3f | t = %+.2f | BF_01 = %.2f\n', ...
+        cfg.all_conds{c_i}, mean(G_beta_subjs(c_i, :)), mean(lg_vec), p_sr_2t, stats_t.tstat, bf01_G);
 end
 
 fprintf('\n=========================================================================================================\n');
@@ -330,9 +340,10 @@ for c_i = 2:length(cfg.all_conds)
     c_str  = cfg.all_conds{c_i};
     c_disp = clean_name(c_str);
 
-    diff_G = G_beta_subjs(c_i, :) - G_beta_subjs(1, :);
-    [~, ~, ~, stats_t] = ttest(diff_G, 0);
-    p_sr_2t = signrank(G_beta_subjs(c_i, :), G_beta_subjs(1, :), 'tail', 'both');
+    diff_G = G_beta_subjs(c_i, :) - G_beta_subjs(1, :); % For reporting Delta Gain (G - 1.0)
+    lg_vec = logG_beta_subjs(c_i, :);                   % Scale-symmetric log(G) for inference
+    [~, ~, ~, stats_t] = ttest(lg_vec, 0);
+    p_sr_2t  = signrank(lg_vec, 0, 'tail', 'both');
     bf01_val = sqrt(n_s) * (1 + (stats_t.tstat^2) / (n_s - 1))^(-n_s / 2);
 
     if bf01_val >= 3.0

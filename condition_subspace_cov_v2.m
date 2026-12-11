@@ -138,10 +138,6 @@ smooth_win_pow = max(1, round(0.025 * fs));   % 25 ms smoothing kernel for singl
 data_all_conds.AlphaPower = struct();
 data_all_conds.BetaPower  = struct();
 
-% NaN-safe Helper: computes evoked Beta/Alpha envelope ratio from trial-averaged [nc x nt] ERPs
-compute_evoked_ratio = @(erp_a, erp_b, ~) ...
-    compute_evoked_ratio(erp_a, erp_b, smooth_win);
-
 cond_names = fieldnames(data_all_conds.Raw);
 for c = 1:length(cond_names)
     c_name = cond_names{c};
@@ -771,6 +767,7 @@ cfg.all_conds = [{cfg.ref_cond}, cfg.group_A, cfg.group_B];
 
 aggregate_spectra = struct();
 aggregate_log_r   = struct();
+aggregate_log_s = struct();
 aggregate_G       = struct();
 aggregate_lat     = struct();
 aggregate_sust    = struct();
@@ -1153,6 +1150,7 @@ for band_idx = 1:length(bands_to_process)
     % Preallocate using the dynamically detected m_cons
     G_splits     = nan(length(cfg.all_conds), cfg.nRep, num_subjects);
     s_splits     = nan(length(cfg.all_conds), m_cons, cfg.nRep, num_subjects);
+    log_s_splits = nan(length(cfg.all_conds), m_cons, cfg.nRep, num_subjects);
     log_r_splits = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
     lat_splits   = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
     sust_splits  = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
@@ -1262,6 +1260,7 @@ for band_idx = 1:length(bands_to_process)
                 Xk = erp_k(:, iWin) - bk;
 
                 split_vars.(cond) = idx_k;
+
                 % Inside for c = 1:length(cfg.all_conds):
                 v_k     = sum((Xi_rep' * Xk).^2, 2) / T_win;
                 V_k     = sum(v_k(conserved_dirs));
@@ -1269,13 +1268,16 @@ for band_idx = 1:length(bands_to_process)
                 s_k     = v_k(conserved_dirs) / V_k;
                 r_k     = v_k ./ v_ceil;
                 log_r_k = log(r_k);
+                s_ceil = v_ceil(conserved_dirs) / V_ceil;
+                log_s_ratio_k = log((s_k + eps) ./ (s_ceil + eps)); % Pure geometry: sum_i s_i = 1
 
                 proj_vars.(cond) = struct('v_k', v_k, 'V_k_conserved', V_k, ...
                     'conserved_dirs', conserved_dirs, 'G', G_k, ...
-                    's_k', s_k, 'r', r_k, 'log_r', log_r_k);
+                    's_k', s_k, 'r', r_k, 'log_r', log_r_k, 'log_s_ratio', log_s_ratio_k);
 
                 G_splits(c, rep, subj)        = G_k;
                 s_splits(c, :, rep, subj)     = s_k;
+                log_s_splits(c, :, rep, subj) = log_s_ratio_k;
                 log_r_splits(c, :, rep, subj) = log_r_k;
 
                 % Sample-level 100 ms sliding projected variance (matches Fig 3A/3B exactly)
@@ -1299,12 +1301,16 @@ for band_idx = 1:length(bands_to_process)
         end
     end
 
-    save(fullfile(group_dir, 'results.mat'), 'G_splits', 's_splits', 'conserved_dirs', ...
+    save(fullfile(group_dir, 'results.mat'), 'G_splits', 's_splits', 'log_s_splits', 'conserved_dirs', ...
         'm_cons', 'log_r_splits', 'lat_splits', 'sust_splits', 'traj_splits', 'valid_retained_subjs');
     % ------------------------------------------------------------------
     % CHECKPOINT 2, 3a & 3b: ALL RETAINED SUBJECTS TABLES & FIGURES
     % ------------------------------------------------------------------
     subj_mean_log_r = squeeze(mean(log_r_splits, 3, 'omitnan'));
+    subj_mean_log_s = squeeze(mean(log_s_splits, 3, 'omitnan'));
+    if m_cons == 1
+        subj_mean_log_s = reshape(subj_mean_log_s, [length(cfg.all_conds), 1, num_subjects]);
+    end
     subj_mean_traj  = squeeze(mean(traj_splits, 4, 'omitnan'));
 
     all_subjs    = valid_retained_subjs;
@@ -1358,16 +1364,23 @@ for band_idx = 1:length(bands_to_process)
         grp_mean_log_r = mean(subj_mean_log_r(:, :, curr_subjs), 3, 'omitnan');
         grp_se_log_r   = std(subj_mean_log_r(:, :, curr_subjs), 0, 3, 'omitnan') ./ sqrt(curr_n);
 
-        aggregate_log_r.(band_name).cohort(g).mean = grp_mean_log_r;
-        aggregate_log_r.(band_name).cohort(g).se   = grp_se_log_r;
+        aggregate_log_r.(band_name).cohort(g).mean      = grp_mean_log_r;
+        aggregate_log_r.(band_name).cohort(g).se        = grp_se_log_r;
         aggregate_log_r.(band_name).cohort(g).subj_data = subj_mean_log_r(:, :, curr_subjs);
 
-        subj_mean_G = squeeze(mean(G_splits(:, :, curr_subjs), 2, 'omitnan'));
-        if curr_n == 1, subj_mean_G = subj_mean_G(:); end
-        grp_mean_G = mean(subj_mean_G, 2, 'omitnan');
-        aggregate_G.(band_name).cohort(g).mean = grp_mean_G;
-        aggregate_G.(band_name).cohort(g).se   = std(subj_mean_G, 0, 2, 'omitnan') ./ sqrt(curr_n);
-        aggregate_G.(band_name).cohort(g).subj_data = subj_mean_G;
+        aggregate_log_s.(band_name).cohort(g).mean      = mean(subj_mean_log_s(:, :, curr_subjs), 3, 'omitnan');
+        aggregate_log_s.(band_name).cohort(g).se        = std(subj_mean_log_s(:, :, curr_subjs), 0, 3, 'omitnan') ./ sqrt(curr_n);
+        aggregate_log_s.(band_name).cohort(g).subj_data = subj_mean_log_s(:, :, curr_subjs);
+
+        subj_mean_logG = squeeze(mean(log(G_splits(:, :, curr_subjs) + eps), 2, 'omitnan'));
+        if curr_n == 1, subj_mean_logG = subj_mean_logG(:); end
+        subj_mean_G    = exp(subj_mean_logG); % Geometric mean per subject for reporting
+        grp_mean_G     = mean(subj_mean_G, 2, 'omitnan');
+
+        aggregate_G.(band_name).cohort(g).mean          = grp_mean_G;
+        aggregate_G.(band_name).cohort(g).se            = std(subj_mean_G, 0, 2, 'omitnan') ./ sqrt(curr_n);
+        aggregate_G.(band_name).cohort(g).subj_data     = subj_mean_G;
+        aggregate_G.(band_name).cohort(g).subj_log_data = subj_mean_logG;
 
         subj_mean_lat = squeeze(mean(mean(lat_splits(:, :, :, curr_subjs), 3, 'omitnan'), 2, 'omitnan'));
         if curr_n == 1, subj_mean_lat = subj_mean_lat(:); end
@@ -1593,7 +1606,7 @@ for b_p = 1:length(pow_bands)
     Xi_raw_p = nan(cfg.num_ch, cfg.m, num_sub);
     C_sub_p  = nan(cfg.num_ch, cfg.num_ch, num_sub);
 
-    % 1. Half-A concatenated channel-channel covariance per subject
+    % 1. Half-A concatenated baseline-referenced channel-channel covariance per subject
     for s = valid_retained_subjs
         rng(cfg.seed + s);
         X_concat_A = [];
@@ -1604,13 +1617,14 @@ for b_p = 1:length(pow_bands)
             perm_c  = valid_c(randperm(length(valid_c)));
             n_h     = min(n_sub_half, floor(length(valid_c) / 2));
 
-            % Average single-trial power across Half-A trials, then center over iWin
+            % Average single-trial power across Half-A trials and subtract pre-cue baseline (iBase)
             pow_avg_A  = mean(raw_c(:, :, perm_c(1:n_h)), 3, 'omitnan');
-            X_cA       = pow_avg_A(:, iWin);
-            X_cA_cent  = X_cA - mean(X_cA, 2, 'omitnan');
-            X_concat_A = [X_concat_A, X_cA_cent]; 
+            b_pow_A    = mean(pow_avg_A(:, iBase), 2, 'omitnan');
+            X_cA_bc    = pow_avg_A(:, iWin) - b_pow_A;
+            X_concat_A = [X_concat_A, X_cA_bc]; %#ok<AGROW>
         end
 
+        % Centered dynamic covariance across baseline-referenced power
         C_A = covCentered(X_concat_A, zeros(cfg.num_ch, 1));
         C_sub_p(:, :, s) = C_A / (trace(C_A) + eps);
 
@@ -1699,9 +1713,10 @@ for b_p = 1:length(pow_bands)
     fprintf('\n[%s] Conserved directions: %s (sim = %s, p = %s)\n', ...
         upper(b_name), mat2str(cons_p), mat2str(round(true_sim_p', 3)), mat2str(round(p_vals_p', 4)));
 
-    % 4. Split-half resampling: PURE channel-channel covariance (sustained dropped)
-    G_sp_p    = nan(length(cfg.all_conds), cfg.nRep, num_sub);
-    logr_sp_p = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_sub);
+    % 4. Split-half resampling: Baseline-referenced single-trial power projection
+    G_sp_p     = nan(length(cfg.all_conds), cfg.nRep, num_sub);
+    logr_sp_p  = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_sub);
+    logs_sp_p  = nan(length(cfg.all_conds), length(cons_p), cfg.nRep, num_sub);
 
     for subj = valid_retained_subjs
         Xi_stable = Xi_al_p(:, :, subj);
@@ -1722,8 +1737,8 @@ for b_p = 1:length(pow_bands)
                 halfB_p.(cond_p) = perm_cp(n_sub + (1:n_sub));
 
                 pow_A   = mean(raw_cp(:, :, halfA_p.(cond_p)), 3, 'omitnan');
-                X_cpA   = pow_A(:, iWin);
-                X_cat_A = [X_cat_A, X_cpA - mean(X_cpA, 2, 'omitnan')]; %#ok<AGROW>
+                b_cpA   = mean(pow_A(:, iBase), 2, 'omitnan');
+                X_cat_A = [X_cat_A, pow_A(:, iWin) - b_cpA]; %#ok<AGROW>
             end
 
             C_rep = covCentered(X_cat_A, zeros(cfg.num_ch, 1));
@@ -1740,46 +1755,56 @@ for b_p = 1:length(pow_bands)
                 end
             end
 
-            % Held-out Half B of Cued (P1) — centered over iWin (no sustained component)
+            % Held-out Half B of Cued (P1) — referenced to pre-cue baseline (iBase)
             pow_B  = mean(cur_data.(cfg.ref_cond){subj}(:, :, halfB_p.(cfg.ref_cond)), 3, 'omitnan');
-            XB_d   = pow_B(:, iWin) - mean(pow_B(:, iWin), 2, 'omitnan');
-            v_ceil = sum((Xi_rep' * XB_d).^2, 2) / T_win;
+            b_B    = mean(pow_B(:, iBase), 2, 'omitnan');
+            XB_bc  = pow_B(:, iWin) - b_B;
+            v_ceil = sum((Xi_rep' * XB_bc).^2, 2) / T_win;
             V_ceil = sum(v_ceil(cons_p));
+            s_ceil = v_ceil(cons_p) / (V_ceil + eps);
 
             for c = 1:length(cfg.all_conds)
                 cond   = cfg.all_conds{c};
                 pow_k  = mean(cur_data.(cond){subj}(:, :, halfB_p.(cond)), 3, 'omitnan');
-                Xk_d   = pow_k(:, iWin) - mean(pow_k(:, iWin), 2, 'omitnan');
+                b_k    = mean(pow_k(:, iBase), 2, 'omitnan');
+                Xk_bc  = pow_k(:, iWin) - b_k;
 
-                v_k    = sum((Xi_rep' * Xk_d).^2, 2) / T_win;
+                v_k    = sum((Xi_rep' * Xk_bc).^2, 2) / T_win;
                 V_k    = sum(v_k(cons_p));
-                G_sp_p(c, rep, subj)       = V_k / (V_ceil + eps);
-                logr_sp_p(c, :, rep, subj) = log((v_k + eps) ./ (v_ceil + eps));
+                s_k    = v_k(cons_p) / (V_k + eps);
+
+                G_sp_p(c, rep, subj)        = V_k / (V_ceil + eps);
+                logr_sp_p(c, :, rep, subj)  = log((v_k + eps) ./ (v_ceil + eps));
+                logs_sp_p(c, :, rep, subj)  = log((s_k + eps) ./ (s_ceil + eps));
             end
         end
     end
 
-    % Geometric mean across 50 split-half reps eliminates Jensen's ratio bias
-    % so Gain (G) is mathematically consistent with log(r_1)
-    G_subj_p    = exp(squeeze(mean(log(G_sp_p(:, :, valid_retained_subjs) + eps), 2, 'omitnan'))); % [5 x n_ret]
-    logr_subj_p = squeeze(mean(logr_sp_p(:, :, :, valid_retained_subjs), 3, 'omitnan'));           % [5 x m x n_ret]
+    % Geometric mean across 50 split-half reps; test log(G) vs. 0
+    logG_subj_p = squeeze(mean(log(G_sp_p(:, :, valid_retained_subjs) + eps), 2, 'omitnan')); % [5 x n_ret]
+    G_subj_p    = exp(logG_subj_p);
+    logr_subj_p = squeeze(mean(logr_sp_p(:, :, :, valid_retained_subjs), 3, 'omitnan'));      % [5 x m x n_ret]
+    logs_subj_p = squeeze(mean(logs_sp_p(:, :, :, valid_retained_subjs), 3, 'omitnan'));      % [5 x m_cons x n_ret]
 
     pow_results.(b_name).G_subj     = G_subj_p;
+    pow_results.(b_name).logG_subj  = logG_subj_p;
     pow_results.(b_name).logr_subj  = logr_subj_p;
+    pow_results.(b_name).logs_subj  = logs_subj_p;
     pow_results.(b_name).cons_dirs  = cons_p;
     pow_results.(b_name).p_vals     = p_vals_p;
     pow_results.(b_name).true_sim   = true_sim_p;
     pow_results.(b_name).Xi_aligned = Xi_al_p;
     pow_results.(b_name).Xi_bar     = Xi_bar_p;
 
-    % Print concise Command Window summary
+    % Print concise Command Window summary (scale-symmetric signrank on log(G) vs. 0)
     m_show = min(3, cfg.m);
     fprintf('  Condition    | Gain (G +/- SEM)          | log(r_1..%d) [min 2-tail p, BH q]\n', m_show);
     fprintf('  -------------------------------------------------------------------------------\n');
     for c_i = 1:length(cfg.all_conds)
-        g_v = G_subj_p(c_i, :);
-        p_g = 1.0;
-        if c_i > 1, p_g = signrank(g_v, G_subj_p(1, :), 'tail', 'both'); end
+        g_v    = G_subj_p(c_i, :);
+        logg_v = logG_subj_p(c_i, :);
+        p_g    = 1.0;
+        if c_i > 1, p_g = signrank(logg_v, 0, 'tail', 'both'); end
         p_lr = ones(1, m_show); m_lr = zeros(1, m_show);
         for k = 1:m_show
             dv = squeeze(logr_subj_p(c_i, k, :));
@@ -1818,6 +1843,7 @@ fig_data.alpha_cons             = alpha_cons;
 fig_data.min_sim_cons           = min_sim_cons;
 fig_data.aggregate_spectra      = aggregate_spectra;
 fig_data.aggregate_log_r        = aggregate_log_r;
+fig_data.aggregate_log_s        = aggregate_log_s;
 fig_data.aggregate_G            = aggregate_G;
 fig_data.aggregate_lat          = aggregate_lat;
 fig_data.aggregate_sust         = aggregate_sust;

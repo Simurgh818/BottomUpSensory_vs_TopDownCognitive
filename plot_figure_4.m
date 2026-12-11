@@ -296,6 +296,11 @@ for panel_idx = 1:2
         b_name = plot_bands{b};
         if ~isfield(aggregate_G, b_name) || isempty(aggregate_G.(b_name).cohort), continue; end
         G_data = aggregate_G.(b_name).cohort(1).subj_data; % [5 conds x 12 subjs]
+        if isfield(aggregate_G.(b_name).cohort(1), 'subj_log_data')
+            logG_data = aggregate_G.(b_name).cohort(1).subj_log_data;
+        else
+            logG_data = log(G_data + eps);
+        end
 
         for i = 1:nC
             c_key = conds_panel{i};
@@ -362,12 +367,11 @@ for panel_idx = 1:2
                 c_idx = find(strcmp(cfg.all_conds, conds_panel{i}));
                 if isempty(c_idx) || isempty(idx_P1), continue; end
 
-                vec_cond   = G_data(c_idx, :);
-                vec_ref    = G_data(idx_P1, :);
-                valid_pair = isfinite(vec_cond) & isfinite(vec_ref);
-                if sum(valid_pair) < 2, continue; end
+                vec_logG  = logG_data(c_idx, :);
+                valid_pts = isfinite(vec_logG);
+                if sum(valid_pts) < 2, continue; end
 
-                p_val = signrank(vec_cond(valid_pair), vec_ref(valid_pair), 'tail', 'both');
+                p_val = signrank(vec_logG(valid_pts), 0, 'tail', 'both');
 
                 if p_val < 0.05
                     x1 = get_x_pos(b, 1); x2 = get_x_pos(b, i);
