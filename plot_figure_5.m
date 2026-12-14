@@ -96,6 +96,11 @@ h_lgd_g = gobjects(1, nC);
 
 for b = 1:2
     G_mat = pow_results.(pow_bands{b}).G_subj;
+    if isfield(pow_results.(pow_bands{b}), 'logG_subj')
+        logG_mat = pow_results.(pow_bands{b}).logG_subj;
+    else
+        logG_mat = log(G_mat + eps);
+    end
     Y_top = zeros(1, nC);
 
     for i = 1:nC
