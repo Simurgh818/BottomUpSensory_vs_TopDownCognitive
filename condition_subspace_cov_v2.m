@@ -1863,6 +1863,7 @@ if run_manuscript_figures
     plot_figure_2(fig_data);
     plot_figure_3(fig_data);
     plot_figure_4(fig_data);
+    plot_figure_4C_redistribution(fig_data);
     plot_supp_figure_2(fig_data);
     plot_figure_5(fig_data);
     fprintf('\nAll manuscript figures generated successfully.\n');
