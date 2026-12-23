@@ -74,7 +74,7 @@ for g = 1:length(subj_group_names)
     fig4C = figure('Position', [100, 40, 1750, 1400], ...
         'Name', sprintf('Figure 4C: Pure Spatial Redistribution Violins — %s', cohort_str), ...
         'Color', 'w', 'Visible', 'off');
-    tiledlayout(3, 2, 'TileSpacing', 'compact', 'Padding', 'normal');
+    tiledlayout(3, 2, 'TileSpacing', 'loose', 'Padding', 'normal');
 
     for r_idx = 1:3
         b_name  = bands_4c{r_idx};
@@ -211,7 +211,8 @@ for g = 1:length(subj_group_names)
             grid(ax_curr, 'on'); box(ax_curr, 'off');
             xlim(ax_curr, [0.4, n_dirs_plot + 0.6]); xticks(ax_curr, 1:n_dirs_plot);
             ylim(ax_curr, [global_4c_ymin, global_4c_ymax]);
-            title(ax_curr, panel_label, 'FontSize', 19, 'FontWeight', 'bold');
+            h_ttl = title(ax_curr, panel_label, 'FontSize', 18, 'FontWeight', 'bold');
+            h_ttl.Clipping = 'off';
 
             if col_idx == 1
                 ylabel(ax_curr, 'log(s_i / s_{Cued})', 'FontSize', 22, 'FontWeight', 'bold');
@@ -230,7 +231,7 @@ for g = 1:length(subj_group_names)
     end
 
     set(fig4C, 'Color', 'w', 'InvertHardcopy', 'off');
-
+    drawnow;
     save_file_4c = fullfile(output_path, sprintf('Figure_4C_PureRedistribution_LogS_%s', fig_tags{g}));
     try
         exportgraphics(fig4C, [save_file_4c, '.png'], 'Resolution', 600, 'BackgroundColor', 'white');

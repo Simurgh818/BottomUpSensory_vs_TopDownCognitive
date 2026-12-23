@@ -412,26 +412,29 @@ for b = 1:length(plot_bands)
             pts_12 = pts_12(~isnan(pts_12));
             if isempty(pts_12), continue; end
 
-            % Draw Smooth Symmetric Violin Envelope
+            % 1. Shorten/cap the violin envelope so it stays below the bracket zone
             if length(pts_12) > 2 && std(pts_12) > 0
-                y_min_v = max(-148, min(pts_12) - 10);
-                y_max_v = min( 148, max(pts_12) + 10);
-                y_grid  = linspace(y_min_v, y_max_v, 100);
-                [f_dens, y_eval_v] = ksdensity(pts_12, y_grid);
-                if max(f_dens) > 0
-                    f_norm = (f_dens / max(f_dens)) * violin_hw;
-                    h_patch = fill(ax, [x_pos - f_norm, fliplr(x_pos + f_norm)], ...
-                        [y_eval_v, fliplr(y_eval_v)], col_c, ...
-                        'FaceAlpha', 0.28, 'EdgeColor', col_c, 'LineWidth', 1.4, ...
-                        'DisplayName', clean_name(c_key));
-                    if k == 1, h_cond_lgd(i) = h_patch; else, h_patch.HandleVisibility = 'off'; end
+                y_min_v = max(-145, min(pts_12) - 10);
+                y_max_v = min( 130, max(pts_12) + 10); % Capped at 130 ms for bracket headroom
+                if y_max_v > y_min_v
+                    y_grid = linspace(y_min_v, y_max_v, 100);
+                    [f_dens, y_eval_v] = ksdensity(pts_12, y_grid);
+                    if max(f_dens) > 0
+                        f_norm = (f_dens / max(f_dens)) * violin_hw;
+                        h_patch = fill(ax, [x_pos - f_norm, fliplr(x_pos + f_norm)], ...
+                            [y_eval_v, fliplr(y_eval_v)], col_c, ...
+                            'FaceAlpha', 0.28, 'EdgeColor', col_c, 'LineWidth', 1.4, ...
+                            'DisplayName', clean_name(c_key));
+                        if k == 1, h_cond_lgd(i) = h_patch; else, h_patch.HandleVisibility = 'off'; end
+                    end
                 end
             end
 
-            % Overlay 12 Subject Points Inside the Violin
+            % 2. Overlay 12 Subject Points (kept within [-145, 130] visual band)
             rng(100 * b + 10 * k + i);
-            x_jit = x_pos + (rand(size(pts_12)) - 0.5) * (violin_hw * 0.85);
-            h_sc = scatter(ax, x_jit, pts_12, 38, col_c, 'filled', ...
+            pts_vis = min(max(pts_12, -145), 130);
+            x_jit   = x_pos + (rand(size(pts_vis)) - 0.5) * (violin_hw * 0.85);
+            h_sc    = scatter(ax, x_jit, pts_vis, 38, col_c, 'filled', ...
                 'MarkerFaceAlpha', 0.78, 'MarkerEdgeColor', 'k', 'LineWidth', 0.5, ...
                 'DisplayName', clean_name(c_key));
             if k == 1 && ~isgraphics(h_cond_lgd(i))
@@ -440,7 +443,7 @@ for b = 1:length(plot_bands)
                 h_sc.HandleVisibility = 'off';
             end
 
-            % Mean & SEM Bars
+            % 3. Mean & SEM Bars (computed from full unclipped pts_12)
             m_val  = mean(pts_12, 'omitnan');
             se_val = std(pts_12, 0, 'omitnan') / sqrt(length(pts_12));
             plot(ax, [x_pos - violin_hw*0.75, x_pos + violin_hw*0.75], [m_val, m_val], ...
@@ -448,12 +451,11 @@ for b = 1:length(plot_bands)
             errorbar(ax, x_pos, m_val, se_val, 'k', 'LineStyle', 'none', ...
                 'LineWidth', 1.8, 'CapSize', 4, 'HandleVisibility', 'off');
 
-            % Two-tailed Wilcoxon Signed-Rank Test vs. 0 ms
+            % 4. Two-tailed Wilcoxon Signed-Rank Test vs. 0 ms (bracket placed in 145–185 ms headroom)
             p_val = signrank(pts_12, 0, 'tail', 'both');
-
             if p_val < 0.05
                 star = '*'; if p_val < 0.01, star = '**'; end; if p_val < 0.001, star = '***'; end
-                by_base  = 120 + (i - 1) * 11;
+                by_base  = 148 + (i - 1) * 18; % Unpred. 500 at 148 ms, Rand. 500 at 166 ms
                 by_tick  = by_base - 8;
                 bx_left  = x_pos - violin_hw * 0.95;
                 bx_right = x_pos + violin_hw * 0.95;
@@ -461,13 +463,15 @@ for b = 1:length(plot_bands)
                 plot(ax, [bx_left, bx_left, bx_right, bx_right], ...
                     [by_tick, by_base, by_base, by_tick], ...
                     'k-', 'LineWidth', 2.5, 'HandleVisibility', 'off');
-                text(ax, x_pos, by_base + 1, star, 'FontSize', 41, 'FontWeight', 'bold', ...
+                text(ax, x_pos, by_base + 1, star, 'FontSize', 36, 'FontWeight', 'bold', ...
                     'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', 'Color', 'k');
             end
         end
     end
 
-    xlim(ax, [0.4, raw_num_sig + 0.6]); ylim(ax, [-150, 150]);
+    xlim(ax, [0.4, raw_num_sig + 0.6]);
+    ylim(ax, [-155, 195]);      % Dedicated top headroom for brackets & stars
+    yticks(ax, -150:50:150);    % Keep clean symmetric tick labels at ±150 ms
     xticks(ax, 1:raw_num_sig);
     xticklabels(ax, arrayfun(@(d) sprintf('\\xi_%d', d), 1:raw_num_sig, 'UniformOutput', false));
     xtickangle(ax, 0);

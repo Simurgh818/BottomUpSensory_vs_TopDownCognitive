@@ -120,7 +120,7 @@ for g = 1:length(subj_group_names)
                         if length(pts) > 2 && std(pts) > 1e-4
                             [f_dens, y_eval_v] = ksdensity(pts);
                             % Keep violin top below bracket zone (1.15)
-                            valid_v  = (y_eval_v >= global_4a_ymin * 0.96) & (y_eval_v <= 1.12);
+                            valid_v  = (y_eval_v >= global_4a_ymin * 0.96) & (y_eval_v <= global_4a_ymax * 0.92);
                             f_dens   = f_dens(valid_v);
                             y_eval_v = y_eval_v(valid_v);
 
@@ -201,6 +201,9 @@ for g = 1:length(subj_group_names)
             grid(ax_curr, 'on'); box(ax_curr, 'off');
             xlim(ax_curr, [0.4, raw_num_sig + 0.6]); xticks(ax_curr, 1:raw_num_sig);
             ylim(ax_curr, [global_4a_ymin, global_4a_ymax]);
+            y_span   = global_4a_ymax - global_4a_ymin;
+            by_base  = min(y_top_k(k) + 0.04 * y_span, global_4a_ymax - 0.08 * y_span);
+            by_tick  = by_base - 0.02 * y_span;
             title(ax_curr, panel_label, 'FontSize', 21, 'FontWeight', 'bold');
 
             if col_idx == 1
