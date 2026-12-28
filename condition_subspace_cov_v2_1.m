@@ -14,7 +14,7 @@ else
     error('Unknown system: Cannot determine input and output paths.');
 end
 
-output_path = fullfile(base_output_path, 'ch-ch_cov','Run0_v2_baseline'); % Run1_stepped_win , Run2_middle10_only , Run3_v3_full
+output_path = fullfile(base_output_path, 'ch-ch_cov','Run1_stepped_win'); % Run1_stepped_win , Run2_middle10_only , Run3_v3_full
 if ~exist(output_path, 'dir')
     mkdir(output_path);
     fprintf('Created new output directory: %s\n', output_path);
@@ -193,7 +193,7 @@ cfg.nRep          = 50;                % Split-half Monte Carlo resampling repet
 cfg.m             = 5;                 % TRUNCATED TO 5 VALIDATED MANIFOLD DIRECTIONS (p < 0.05)
 cfg.seed          = 20260910;
 cfg.slide_win     = 0.100;             % 100 ms sliding trajectory window
-cfg.slide_step    = 0.025;             % 25 ms step size
+cfg.slide_step    = 0.050;             % 25 ms step size
 cfg.basis_mode    = 'universal';       % Concatenated Universal Basis
 
 %% --- GLOBAL DESCRIPTIVE CONDITION NAMES & UNIFIED COLOR PALETTE ---
@@ -244,9 +244,11 @@ iBase  = time_s >= cfg.base(1) & time_s < cfg.base(2);
 T_win  = nnz(iWin);
 t_eval = time_s(iWin);
 
-win_pts     = max(1, round(cfg.slide_win * cfg.fs)); % 100 ms window in samples
-t_centers   = time_s;                                % Native sample-level resolution (1/fs)
-num_windows = length(t_centers);
+win_pts     = max(1, round(cfg.slide_win  * cfg.fs)); % 100 ms window in samples
+step_pts    = max(1, round(cfg.slide_step * cfg.fs)); % 50 ms step in samples
+win_starts  = 1 : step_pts : (nPnts - win_pts + 1);
+num_windows = length(win_starts);
+t_centers   = time_s(win_starts + floor(win_pts / 2)); % Center timestamp of each 100 ms window
 
 iLatSlide   = (t_centers >= cfg.lat_win(1)) & (t_centers <= cfg.lat_win(2));
 t_lat_slide = t_centers(iLatSlide);
@@ -254,6 +256,10 @@ t_lat_slide = t_centers(iLatSlide);
 %% 3. Helper Functions (Unregularized Empirical Covariance)
 covCentered = @(X, b) (( (X - b) - mean(X - b, 2) ) * ( (X - b) - mean(X - b, 2) )') / size(X, 2);
 
+% Stepped 100 ms window (50 ms step) projected variance helper: [m x nPnts] -> [m x num_windows]
+compute_stepped_traj = @(Xi_mat, X_bc) cell2mat(arrayfun( ...
+    @(w_s) mean((Xi_mat' * X_bc(:, w_s:(w_s + win_pts - 1))).^2, 2, 'omitnan'), ...
+    win_starts, 'UniformOutput', false));
 %% =========================================================================
 %% SECTION 3B: FULL-EPOCH [-0.5, 2.4s] SCREENING (DRIFT + PEAK + PASER 6ms DERIVATIVE)
 %% =========================================================================
@@ -1235,7 +1241,7 @@ for band_idx = 1:length(bands_to_process)
             V_ceil = sum(v_ceil(conserved_dirs));
 
             % Sample-level 100 ms sliding projected variance for Cued (P1)
-            traj_B         = movmean((Xi_rep' * (erpB - bB)).^2, win_pts, 2);
+            traj_B         = compute_stepped_traj(Xi_rep, erpB - bB);
             [~, max_idx_B] = max(traj_B(:, iLatSlide), [], 2);
             t_lat_ceil     = t_lat_slide(max_idx_B); % [1 x cfg.m]
 
@@ -1281,7 +1287,7 @@ for band_idx = 1:length(bands_to_process)
                 log_r_splits(c, :, rep, subj) = log_r_k;
 
                 % Sample-level 100 ms sliding projected variance (matches Fig 3A/3B exactly)
-                traj_k = movmean((Xi_rep' * (erp_k - bk)).^2, win_pts, 2);
+                traj_k = compute_stepped_traj(Xi_rep, erp_k - bk);
                 traj_splits(c, :, :, rep, subj) = traj_k;
 
                 % Latency shift directly from the projected-variance peak in [0.2, 0.8 s]
