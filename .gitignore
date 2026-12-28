@@ -30,3 +30,4 @@ condition_subspace_cov_notebook.asv
 condition_subspace_cov.asv
 clean_subject14_ica.asv
 investigate_cohort_b_outlier.asv
+*.asv

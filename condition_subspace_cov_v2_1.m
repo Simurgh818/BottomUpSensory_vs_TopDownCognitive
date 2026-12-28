@@ -14,7 +14,7 @@ else
     error('Unknown system: Cannot determine input and output paths.');
 end
 
-output_path = fullfile(base_output_path, 'ch-ch_cov','Run1_stepped_win'); % Run1_stepped_win , Run2_middle10_only , Run3_v3_full
+output_path = fullfile(base_output_path, 'ch-ch_cov','Run2_middle10_only'); % Run1_stepped_win , Run2_middle10_only , Run3_v3_full
 if ~exist(output_path, 'dir')
     mkdir(output_path);
     fprintf('Created new output directory: %s\n', output_path);
@@ -189,7 +189,9 @@ cfg.win           = [0.000, 1.000];
 cfg.base          = [-1.000, -0.500];  % 500 ms pre-cue baseline window [-1.0, -0.5 s]
 cfg.lat_win       = [0.150, 0.550]; % Restrict latency peak search to 0.2–0.8 s
 cfg.nTrialMatch   = 20;                % Matched clean trial subsampling floor
-cfg.nRep          = 50;                % Split-half Monte Carlo resampling repetitions
+cfg.nBasisTrials     = 10;             % Middle 10 chronological clean trials for fixed basis
+cfg.nRep             = 1;              % Single deterministic Middle-10 basis (no 50x draws)
+cfg.basis_split_mode = 'middle10';
 cfg.m             = 5;                 % TRUNCATED TO 5 VALIDATED MANIFOLD DIRECTIONS (p < 0.05)
 cfg.seed          = 20260910;
 cfg.slide_win     = 0.100;             % 100 ms sliding trajectory window
@@ -244,11 +246,9 @@ iBase  = time_s >= cfg.base(1) & time_s < cfg.base(2);
 T_win  = nnz(iWin);
 t_eval = time_s(iWin);
 
-win_pts     = max(1, round(cfg.slide_win  * cfg.fs)); % 100 ms window in samples
-step_pts    = max(1, round(cfg.slide_step * cfg.fs)); % 50 ms step in samples
-win_starts  = 1 : step_pts : (nPnts - win_pts + 1);
-num_windows = length(win_starts);
-t_centers   = time_s(win_starts + floor(win_pts / 2)); % Center timestamp of each 100 ms window
+win_pts     = max(1, round(cfg.slide_win * cfg.fs)); % 100 ms window in samples
+t_centers   = time_s;                                % Native sample-level resolution (1/fs)
+num_windows = length(t_centers);
 
 iLatSlide   = (t_centers >= cfg.lat_win(1)) & (t_centers <= cfg.lat_win(2));
 t_lat_slide = t_centers(iLatSlide);
@@ -256,10 +256,6 @@ t_lat_slide = t_centers(iLatSlide);
 %% 3. Helper Functions (Unregularized Empirical Covariance)
 covCentered = @(X, b) (( (X - b) - mean(X - b, 2) ) * ( (X - b) - mean(X - b, 2) )') / size(X, 2);
 
-% Stepped 100 ms window (50 ms step) projected variance helper: [m x nPnts] -> [m x num_windows]
-compute_stepped_traj = @(Xi_mat, X_bc) cell2mat(arrayfun( ...
-    @(w_s) mean((Xi_mat' * X_bc(:, w_s:(w_s + win_pts - 1))).^2, 2, 'omitnan'), ...
-    win_starts, 'UniformOutput', false));
 %% =========================================================================
 %% SECTION 3B: FULL-EPOCH [-0.5, 2.4s] SCREENING (DRIFT + PEAK + PASER 6ms DERIVATIVE)
 %% =========================================================================
@@ -900,30 +896,39 @@ for band_idx = 1:length(bands_to_process)
     lam_frac_all = nan(cfg.m, num_subjects);
     gap_all      = nan(cfg.m - 1, num_subjects);
     lam_full_all = nan(cfg.num_ch, num_subjects);
+    lam_raw_all       = cell(num_subjects, 1);
+    trial_splits_band = struct();
 
     for s = valid_retained_subjs
-        rng(cfg.seed + s);
-
-        % 1. Concatenate baseline-corrected Half-A ERPs (10 trials each) across all 5 conditions
         X_concat_A = [];
         for c_p = 1:length(cfg.all_conds)
             c_pname = cfg.all_conds{c_p};
             if ~isfield(current_data, c_pname), continue; end
             raw_c   = current_data.(c_pname){s};
             valid_c = find(~isnan(squeeze(raw_c(1, 1, :))));
-            perm_c  = valid_c(randperm(length(valid_c)));
-            n_h     = min(n_sub_half, floor(length(valid_c) / 2));
+            n_val   = length(valid_c);
 
-            if is_evoked_ratio
-                erp_a  = mean(data_all_conds.Alpha.(c_pname){s}(:, :, perm_c(1:n_h)), 3, 'omitnan');
-                erp_b  = mean(data_all_conds.Beta.(c_pname){s}(:, :, perm_c(1:n_h)),  3, 'omitnan');
-                erp_cA = compute_evoked_ratio(erp_a, erp_b, smoothing_kernel);
+            % Middle 10 chronological clean trials for the fixed basis
+            n_mid     = min(cfg.nBasisTrials, n_val);
+            mid_start = floor((n_val - n_mid) / 2) + 1;
+            mid_idx   = valid_c(mid_start : (mid_start + n_mid - 1));
+
+            % Strictly non-overlapping held-out trials (balanced early + late edges)
+            rem_idx   = setdiff(valid_c, mid_idx, 'stable');
+            n_edge_t  = min(7, floor(length(rem_idx) / 2));
+            if n_edge_t >= 1
+                test_idx = [rem_idx(1:n_edge_t); rem_idx(end - n_edge_t + 1 : end)];
             else
-                erp_cA = mean(raw_c(:, :, perm_c(1:n_h)), 3, 'omitnan');
+                test_idx = rem_idx;
             end
+
+            trial_splits_band(s).(c_pname).mid_idx  = mid_idx;
+            trial_splits_band(s).(c_pname).test_idx = test_idx;
+
+            erp_cA  = mean(raw_c(:, :, mid_idx), 3, 'omitnan');
             b_cA    = mean(erp_cA(:, iBase), 2, 'omitnan');
             X_cA_bc = erp_cA(:, iWin) - b_cA;
-            X_concat_A = [X_concat_A, X_cA_bc];
+            X_concat_A = [X_concat_A, X_cA_bc]; %#ok<AGROW>
         end
 
         % 2. Centered dynamic covariance across the concatenated 5-condition matrix
@@ -938,6 +943,7 @@ for band_idx = 1:length(bands_to_process)
         lam_frac_all(:, s)    = lam(1:cfg.m) / sum(lam);
         gap_all(:, s)         = (lam(1:cfg.m-1) - lam(2:cfg.m)) ./ lam(1:cfg.m-1);
         lam_full_all(:, s)    = lam / sum(lam);
+        lam_raw_all{s} = lam;
     end
 
     aggregate_spectra.(band_name) = mean(cumsum(lam_full_all(:, valid_retained_subjs), 1), 2, 'omitnan') * 100;
@@ -1151,173 +1157,107 @@ for band_idx = 1:length(bands_to_process)
 
 
     % ------------------------------------------------------------------
-    % 5-DIMENSIONAL SPLIT-HALF RESAMPLING & CONDITION PROJECTIONS
+    % 5-DIMENSIONAL FIXED MIDDLE-10 BASIS PROJECTIONS (NO 50x RESAMPLING)
     % ------------------------------------------------------------------
-    % Preallocate using the dynamically detected m_cons
-    G_splits     = nan(length(cfg.all_conds), cfg.nRep, num_subjects);
-    s_splits     = nan(length(cfg.all_conds), m_cons, cfg.nRep, num_subjects);
-    log_s_splits = nan(length(cfg.all_conds), m_cons, cfg.nRep, num_subjects);
-    log_r_splits = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
-    lat_splits   = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
-    sust_splits  = nan(length(cfg.all_conds), cfg.m, cfg.nRep, num_subjects);
-    traj_splits  = nan(length(cfg.all_conds), cfg.m, num_windows, cfg.nRep, num_subjects);
+    n_conds      = length(cfg.all_conds);
+    G_splits     = nan(n_conds, cfg.nRep, num_subjects);
+    s_splits     = nan(n_conds, m_cons, cfg.nRep, num_subjects);
+    log_s_splits = nan(n_conds, m_cons, cfg.nRep, num_subjects);
+    log_r_splits = nan(n_conds, cfg.m, cfg.nRep, num_subjects);
+    lat_splits   = nan(n_conds, cfg.m, cfg.nRep, num_subjects);
+    sust_splits  = nan(n_conds, cfg.m, cfg.nRep, num_subjects);
+    traj_splits  = nan(n_conds, cfg.m, num_windows, cfg.nRep, num_subjects);
 
     for subj = valid_retained_subjs
         subj_dir = fullfile(output_path, sprintf('subj%02d', subj), band_name, 'Universal_5D');
         if ~exist(subj_dir, 'dir'), mkdir(subj_dir); end
         save(fullfile(subj_dir, 'cfg.mat'), 'cfg');
 
-        Xi_stable = Xi_aligned(:, :, subj);
+        % Single fixed Hungarian-aligned Middle-10 basis (no 50x re-averaging)
+        Xi_rep = Xi_aligned(:, :, subj);
+        rep    = 1;
 
-        for rep = 1:cfg.nRep
-            rng(cfg.seed + rep + subj*1000);
+        basis_vars = struct('Xi', Xi_rep, 'lam', lam_raw_all{subj}, ...
+            'lam_frac', lam_frac_all(:, subj), 'gap', gap_all(:, subj));
 
-            halfA_idx      = struct();
-            halfB_idx      = struct();
-            X_concat_rep_A = [];
+        % Held-out non-basis projection of Cued (P1) reference ceiling
+        raw_ref = current_data.(cfg.ref_cond){subj};
+        iA      = trial_splits_band(subj).(cfg.ref_cond).mid_idx;
+        iB      = trial_splits_band(subj).(cfg.ref_cond).test_idx;
+        erpB    = mean(raw_ref(:, :, iB), 3, 'omitnan');
+        bB      = mean(erpB(:, iBase), 2, 'omitnan');
+        XB      = erpB(:, iWin) - bB;
 
-            for c_p = 1:length(cfg.all_conds)
-                cond_p = cfg.all_conds{c_p};
-                if ~isfield(current_data, cond_p), continue; end
-                raw_cp   = current_data.(cond_p){subj};
-                valid_cp = find(~isnan(squeeze(raw_cp(1, 1, :))));
-                perm_cp  = valid_cp(randperm(length(valid_cp)));
+        v_ceil  = sum((Xi_rep' * XB).^2, 2) / T_win;
+        V_ceil  = sum(v_ceil(conserved_dirs));
+        s_ceil  = v_ceil(conserved_dirs) / (V_ceil + eps);
 
-                n_sub = min(n_sub_half, floor(length(valid_cp) / 2));
-                halfA_idx.(cond_p) = perm_cp(1:n_sub);
-                halfB_idx.(cond_p) = perm_cp(n_sub + (1:n_sub));
+        % Keep v2's original sample-level 100 ms movmean (NO 50 ms step)
+        traj_B         = movmean((Xi_rep' * (erpB - bB)).^2, win_pts, 2);
+        [~, max_idx_B] = max(traj_B(:, iLatSlide), [], 2);
+        t_lat_ceil     = t_lat_slide(max_idx_B);
 
-                if is_evoked_ratio
-                    erp_a   = mean(data_all_conds.Alpha.(cond_p){subj}(:, :, halfA_idx.(cond_p)), 3, 'omitnan');
-                    erp_b   = mean(data_all_conds.Beta.(cond_p){subj}(:, :, halfA_idx.(cond_p)),  3, 'omitnan');
-                    erp_cpA = compute_evoked_ratio(erp_a, erp_b, smoothing_kernel);
-                else
-                    erp_cpA = mean(raw_cp(:, :, halfA_idx.(cond_p)), 3, 'omitnan');
-                end
-                b_cpA    = mean(erp_cpA(:, iBase), 2, 'omitnan');
-                X_cpA_bc = erp_cpA(:, iWin) - b_cpA;
-                X_concat_rep_A = [X_concat_rep_A, X_cpA_bc];
-            end
+        split_vars = struct('iA', iA, 'iB', iB);
+        proj_vars  = struct('v_ceil', v_ceil);
 
-            C_A_cent = covCentered(X_concat_rep_A, zeros(cfg.num_ch, 1));
-            [V, D]   = eig(C_A_cent, 'vector');
-            [lam, ord] = sort(D, 'descend');
-            V = V(:, ord);
-            Xi_rep_raw   = V(:, 1:cfg.m);
-            lam_frac_raw = lam(1:cfg.m) / sum(lam);
-            gap_rep      = (lam(1:cfg.m-1) - lam(2:cfg.m)) ./ lam(1:cfg.m-1);
+        for c = 1:n_conds
+            cond = cfg.all_conds{c};
+            if ~isfield(current_data, cond), continue; end
 
-            % Match split-half eigenvectors to the subject's Hungarian-aligned basis (Xi_stable)
-            pairs_rep      = matchpairs(1 - abs(Xi_stable' * Xi_rep_raw), 10);
-            [~, p_ord_rep] = sort(pairs_rep(:, 1), 'ascend');
-            perm_rep       = pairs_rep(p_ord_rep, 2)';
+            raw_cond = current_data.(cond){subj};
+            idx_k    = trial_splits_band(subj).(cond).test_idx; % Fixed held-out non-basis trials
+            erp_k    = mean(raw_cond(:, :, idx_k), 3, 'omitnan');
+            bk       = mean(erp_k(:, iBase), 2, 'omitnan');
+            Xk       = erp_k(:, iWin) - bk;
 
-            Xi_rep       = Xi_rep_raw(:, perm_rep);
-            lam_frac_rep = lam_frac_raw(perm_rep);
-            for k = 1:cfg.m
-                if dot(Xi_rep(:, k), Xi_stable(:, k)) < 0
-                    Xi_rep(:, k) = -Xi_rep(:, k);
-                end
-            end
+            split_vars.(cond) = idx_k;
 
-            basis_vars = struct('Xi', Xi_rep, 'lam', lam, 'lam_frac', lam_frac_rep, 'gap', gap_rep);
+            v_k           = sum((Xi_rep' * Xk).^2, 2) / T_win;
+            V_k           = sum(v_k(conserved_dirs));
+            G_k           = V_k / (V_ceil + eps);
+            s_k           = v_k(conserved_dirs) / (V_k + eps);
+            r_k           = (v_k + eps) ./ (v_ceil + eps);
+            log_r_k       = log(r_k);
+            log_s_ratio_k = log((s_k + eps) ./ (s_ceil + eps)); % Pure geometry: sum_i s_i = 1
 
-            % Held-out Half B of Cued (P1): 5D ceiling & projected-variance peak latency
-            raw_ref = current_data.(cfg.ref_cond){subj};
-            iA      = halfA_idx.(cfg.ref_cond);
-            iB      = halfB_idx.(cfg.ref_cond);
-            if is_evoked_ratio
-                erpB_a = mean(data_all_conds.Alpha.(cfg.ref_cond){subj}(:, :, iB), 3, 'omitnan');
-                erpB_b = mean(data_all_conds.Beta.(cfg.ref_cond){subj}(:, :, iB),  3, 'omitnan');
-                erpB   = compute_evoked_ratio(erpB_a, erpB_b, smoothing_kernel);
-            else
-                erpB   = mean(raw_ref(:, :, iB), 3, 'omitnan');
-            end
-            bB = mean(erpB(:, iBase), 2, 'omitnan');
-            XB = erpB(:, iWin) - bB;
+            proj_vars.(cond) = struct('v_k', v_k, 'V_k_conserved', V_k, ...
+                'conserved_dirs', conserved_dirs, 'G', G_k, ...
+                's_k', s_k, 'r', r_k, 'log_r', log_r_k, 'log_s_ratio', log_s_ratio_k);
 
-            % Held-out Half B of Cued (P1): conserved-manifold ceiling
-            v_ceil = sum((Xi_rep' * XB).^2, 2) / T_win;
-            V_ceil = sum(v_ceil(conserved_dirs));
+            G_splits(c, rep, subj)        = G_k;
+            s_splits(c, :, rep, subj)     = s_k;
+            log_s_splits(c, :, rep, subj) = log_s_ratio_k;
+            log_r_splits(c, :, rep, subj) = log_r_k;
 
-            % Sample-level 100 ms sliding projected variance for Cued (P1)
-            traj_B         = compute_stepped_traj(Xi_rep, erpB - bB);
-            [~, max_idx_B] = max(traj_B(:, iLatSlide), [], 2);
-            t_lat_ceil     = t_lat_slide(max_idx_B); % [1 x cfg.m]
+            % Keep v2's original sample-level 100 ms movmean (NO 50 ms step)
+            traj_k = movmean((Xi_rep' * (erp_k - bk)).^2, win_pts, 2);
+            traj_splits(c, :, :, rep, subj) = traj_k;
 
-            split_vars = struct('iA', iA, 'iB', iB);
-            proj_vars  = struct('v_ceil', v_ceil);
+            % Latency shift directly from the projected-variance peak in [0.15, 0.55 s]
+            [~, max_idx_k] = max(traj_k(:, iLatSlide), [], 2);
+            lat_splits(c, :, rep, subj) = (t_lat_slide(max_idx_k) - t_lat_ceil) * 1000;
 
-            for c = 1:length(cfg.all_conds)
-
-                cond = cfg.all_conds{c};
-                if ~isfield(current_data, cond), continue; end
-
-                raw_cond = current_data.(cond){subj};
-                idx_k    = halfB_idx.(cond); % Clean held-out Half B
-                if is_evoked_ratio
-                    erp_k_a = mean(data_all_conds.Alpha.(cond){subj}(:, :, idx_k), 3, 'omitnan');
-                    erp_k_b = mean(data_all_conds.Beta.(cond){subj}(:, :, idx_k),  3, 'omitnan');
-                    erp_k   = compute_evoked_ratio(erp_k_a, erp_k_b, smoothing_kernel);
-                else
-                    erp_k   = mean(raw_cond(:, :, idx_k), 3, 'omitnan');
-                end
-                bk = mean(erp_k(:, iBase), 2, 'omitnan');
-                Xk = erp_k(:, iWin) - bk;
-
-                split_vars.(cond) = idx_k;
-
-                % Inside for c = 1:length(cfg.all_conds):
-                v_k     = sum((Xi_rep' * Xk).^2, 2) / T_win;
-                V_k     = sum(v_k(conserved_dirs));
-                G_k     = V_k / V_ceil;
-                s_k     = v_k(conserved_dirs) / V_k;
-                r_k     = v_k ./ v_ceil;
-                log_r_k = log(r_k);
-                s_ceil = v_ceil(conserved_dirs) / V_ceil;
-                log_s_ratio_k = log((s_k + eps) ./ (s_ceil + eps)); % Pure geometry: sum_i s_i = 1
-
-                proj_vars.(cond) = struct('v_k', v_k, 'V_k_conserved', V_k, ...
-                    'conserved_dirs', conserved_dirs, 'G', G_k, ...
-                    's_k', s_k, 'r', r_k, 'log_r', log_r_k, 'log_s_ratio', log_s_ratio_k);
-
-                G_splits(c, rep, subj)        = G_k;
-                s_splits(c, :, rep, subj)     = s_k;
-                log_s_splits(c, :, rep, subj) = log_s_ratio_k;
-                log_r_splits(c, :, rep, subj) = log_r_k;
-
-                % Sample-level 100 ms sliding projected variance (matches Fig 3A/3B exactly)
-                traj_k = compute_stepped_traj(Xi_rep, erp_k - bk);
-                traj_splits(c, :, :, rep, subj) = traj_k;
-
-                % Latency shift directly from the projected-variance peak in [0.2, 0.8 s]
-                [~, max_idx_k] = max(traj_k(:, iLatSlide), [], 2);
-                lat_splits(c, :, rep, subj) = (t_lat_slide(max_idx_k) - t_lat_ceil) * 1000;
-
-                xbar = mean(Xk, 2); Xd = Xk - xbar;
-                v_sust = (Xi_rep' * xbar).^2;
-                v_dyn  = sum((Xi_rep' * Xd).^2, 2) / T_win;
-                sust_splits(c, :, rep, subj) = v_sust ./ (v_sust + v_dyn + eps);
-            end
-
-            rep_str = sprintf('%02d', rep);
-            save(fullfile(subj_dir, ['split_rep' rep_str '.mat']), '-struct', 'split_vars');
-            save(fullfile(subj_dir, ['basis_rep' rep_str '.mat']), '-struct', 'basis_vars');
-            save(fullfile(subj_dir, ['proj_rep' rep_str '.mat']), '-struct', 'proj_vars');
+            xbar = mean(Xk, 2); Xd = Xk - xbar;
+            v_sust = (Xi_rep' * xbar).^2;
+            v_dyn  = sum((Xi_rep' * Xd).^2, 2) / T_win;
+            sust_splits(c, :, rep, subj) = v_sust ./ (v_sust + v_dyn + eps);
         end
+
+        save(fullfile(subj_dir, 'split_rep01.mat'), '-struct', 'split_vars');
+        save(fullfile(subj_dir, 'basis_rep01.mat'), '-struct', 'basis_vars');
+        save(fullfile(subj_dir, 'proj_rep01.mat'),  '-struct', 'proj_vars');
     end
 
     save(fullfile(group_dir, 'results.mat'), 'G_splits', 's_splits', 'log_s_splits', 'conserved_dirs', ...
-        'm_cons', 'log_r_splits', 'lat_splits', 'sust_splits', 'traj_splits', 'valid_retained_subjs');
+        'm_cons', 'log_r_splits', 'lat_splits', 'sust_splits', 'traj_splits', ...
+        'valid_retained_subjs', 'trial_splits_band');
     % ------------------------------------------------------------------
     % CHECKPOINT 2, 3a & 3b: ALL RETAINED SUBJECTS TABLES & FIGURES
     % ------------------------------------------------------------------
-    subj_mean_log_r = squeeze(mean(log_r_splits, 3, 'omitnan'));
-    subj_mean_log_s = squeeze(mean(log_s_splits, 3, 'omitnan'));
-    if m_cons == 1
-        subj_mean_log_s = reshape(subj_mean_log_s, [length(cfg.all_conds), 1, num_subjects]);
-    end
-    subj_mean_traj  = squeeze(mean(traj_splits, 4, 'omitnan'));
+    n_conds         = length(cfg.all_conds);
+    subj_mean_log_r = reshape(mean(log_r_splits, 3, 'omitnan'), [n_conds, cfg.m, num_subjects]);
+    subj_mean_log_s = reshape(mean(log_s_splits, 3, 'omitnan'), [n_conds, m_cons, num_subjects]);
+    subj_mean_traj  = reshape(mean(traj_splits,  4, 'omitnan'), [n_conds, cfg.m, num_windows, num_subjects]);
 
     all_subjs    = valid_retained_subjs;
     subj_groups  = {all_subjs};
@@ -1361,9 +1301,9 @@ for band_idx = 1:length(bands_to_process)
     cp2_y_max = max( 1.5, ceil(max(all_log_r) * 1.15));
 
     for g = 1:num_groups
-        curr_subjs = subj_groups{g};
-        curr_n = length(curr_subjs);
-        g_name = subj_group_names{g};
+        curr_subjs  = subj_groups{g};
+        curr_n      = length(curr_subjs);
+        g_name      = subj_group_names{g};
         cohort_disp = strrep(g_name, '_', ' ');
         if curr_n == 0, continue; end
 
@@ -1378,9 +1318,8 @@ for band_idx = 1:length(bands_to_process)
         aggregate_log_s.(band_name).cohort(g).se        = std(subj_mean_log_s(:, :, curr_subjs), 0, 3, 'omitnan') ./ sqrt(curr_n);
         aggregate_log_s.(band_name).cohort(g).subj_data = subj_mean_log_s(:, :, curr_subjs);
 
-        subj_mean_logG = squeeze(mean(log(G_splits(:, :, curr_subjs) + eps), 2, 'omitnan'));
-        if curr_n == 1, subj_mean_logG = subj_mean_logG(:); end
-        subj_mean_G    = exp(subj_mean_logG); % Geometric mean per subject for reporting
+        subj_mean_logG = reshape(mean(log(G_splits(:, :, curr_subjs) + eps), 2, 'omitnan'), [n_conds, curr_n]);
+        subj_mean_G    = exp(subj_mean_logG); % Geometric mean per subject
         grp_mean_G     = mean(subj_mean_G, 2, 'omitnan');
 
         aggregate_G.(band_name).cohort(g).mean          = grp_mean_G;
@@ -1388,43 +1327,31 @@ for band_idx = 1:length(bands_to_process)
         aggregate_G.(band_name).cohort(g).subj_data     = subj_mean_G;
         aggregate_G.(band_name).cohort(g).subj_log_data = subj_mean_logG;
 
-        subj_mean_lat = squeeze(mean(mean(lat_splits(:, :, :, curr_subjs), 3, 'omitnan'), 2, 'omitnan'));
-        if curr_n == 1, subj_mean_lat = subj_mean_lat(:); end
-        lat_dir_mean = squeeze(mean(lat_splits(:, :, :, curr_subjs), 3, 'omitnan'));
-        if curr_n == 1, lat_dir_mean = reshape(lat_dir_mean, [length(cfg.all_conds), cfg.m, 1]); end
+        lat_dir_mean     = reshape(mean(lat_splits(:, :, :, curr_subjs), 3, 'omitnan'), [n_conds, cfg.m, curr_n]);
+        subj_mean_lat    = reshape(mean(lat_dir_mean, 2, 'omitnan'), [n_conds, curr_n]);
         grp_mean_lat_dir = mean(lat_dir_mean, 3, 'omitnan');
 
-        aggregate_lat.(band_name).cohort(g).mean = grp_mean_lat_dir;
-        aggregate_lat.(band_name).cohort(g).se   = std(lat_dir_mean, 0, 3, 'omitnan') ./ sqrt(curr_n);
-        aggregate_lat.(band_name).cohort(g).subj_data = subj_mean_lat;
+        aggregate_lat.(band_name).cohort(g).mean          = grp_mean_lat_dir;
+        aggregate_lat.(band_name).cohort(g).se            = std(lat_dir_mean, 0, 3, 'omitnan') ./ sqrt(curr_n);
+        aggregate_lat.(band_name).cohort(g).subj_data     = subj_mean_lat;
+        aggregate_lat.(band_name).cohort(g).subj_dir_data = lat_dir_mean;
 
-        sust_dir_mean = squeeze(mean(sust_splits(:, :, :, curr_subjs), 3, 'omitnan')) * 100;
-        if curr_n == 1, sust_dir_mean = reshape(sust_dir_mean, [length(cfg.all_conds), cfg.m, 1]); end
+        sust_dir_mean     = reshape(mean(sust_splits(:, :, :, curr_subjs), 3, 'omitnan'), [n_conds, cfg.m, curr_n]) * 100;
+        subj_mean_sust    = reshape(mean(sust_dir_mean, 2, 'omitnan'), [n_conds, curr_n]);
         grp_mean_sust_dir = mean(sust_dir_mean, 3, 'omitnan');
 
-        subj_mean_sust = squeeze(mean(mean(sust_splits(:, :, :, curr_subjs), 3, 'omitnan'), 2, 'omitnan')) * 100;
-        if curr_n == 1, subj_mean_sust = subj_mean_sust(:); end
-        aggregate_sust.(band_name).cohort(g).mean = mean(subj_mean_sust, 2, 'omitnan');
-        aggregate_sust.(band_name).cohort(g).se   = std(subj_mean_sust, 0, 2, 'omitnan') ./ sqrt(curr_n);
-        aggregate_sust.(band_name).cohort(g).subj_data = subj_mean_sust;
-
-        % Store full [5 conds x 5 directions x 12 subjects] matrices for 60-point expansion
-        aggregate_lat.(band_name).cohort(g).subj_dir_data  = lat_dir_mean;  % [5 x 5 x 12]
-        aggregate_sust.(band_name).cohort(g).subj_dir_data = sust_dir_mean; % [5 x 5 x 12]
+        aggregate_sust.(band_name).cohort(g).mean          = mean(subj_mean_sust, 2, 'omitnan');
+        aggregate_sust.(band_name).cohort(g).se            = std(subj_mean_sust, 0, 2, 'omitnan') ./ sqrt(curr_n);
+        aggregate_sust.(band_name).cohort(g).subj_data     = subj_mean_sust;
+        aggregate_sust.(band_name).cohort(g).subj_dir_data = sust_dir_mean;
 
         % --- COMMAND WINDOW & LOG FILE SUMMARY TABLE PRINTOUT ---
-        % Consistently evaluate the first 3 validated manifold directions (Xi_1..Xi_3)
         sig_components = conserved_dirs;
         num_sig        = m_cons;
 
-        % Safety check: sanitize dest_list to prevent invalid file identifier crash
         if exist('fid_sum', 'var') && ~isempty(fid_sum) && fid_sum > 2
             [~, open_mode] = fopen(fid_sum);
-            if isempty(open_mode)
-                dest_list = 1;
-            else
-                dest_list = [1, fid_sum];
-            end
+            if isempty(open_mode), dest_list = 1; else, dest_list = [1, fid_sum]; end
         else
             dest_list = 1;
         end
@@ -1442,7 +1369,7 @@ for band_idx = 1:length(bands_to_process)
                     'Condition', 'Gain (G)', sprintf('log(r_%d)', k), ...
                     sprintf('\\Delta Latency (\\xi_%d)', k), sprintf('Sustained %% (\\xi_%d)', k));
                 fprintf(dest, '----------------------------------------------------------------------\n');
-                for c_idx = 1:length(cfg.all_conds)
+                for c_idx = 1:n_conds
                     c_str = cfg.all_conds{c_idx};
                     fprintf(dest, '%-10s | %6.3f   | %+6.3f   | %+6.1f ms              | %6.2f%%\n', ...
                         c_str, grp_mean_G(c_idx), grp_mean_log_r(c_idx, k), ...
@@ -1458,7 +1385,7 @@ for band_idx = 1:length(bands_to_process)
         tiledlayout(1, 2, 'TileSpacing', 'compact', 'Padding', 'normal');
 
         nexttile; hold on; set(gca, 'FontSize', 18);
-        yline(0, 'k--', 'LineWidth', 1.8, 'DisplayName', sprintf('Ceiling (%s B)', cfg.ref_cond));
+        yline(0, 'k--', 'LineWidth', 1.8, 'DisplayName', sprintf('Ceiling (%s Test)', cfg.ref_cond));
         colors_A = {[0.850 0.325 0.098], [0.929 0.694 0.125], [0.494 0.184 0.556]};
         for i = 1:length(cfg.group_A)
             c_idx = find(strcmp(cfg.all_conds, cfg.group_A{i}));
@@ -1474,7 +1401,7 @@ for band_idx = 1:length(bands_to_process)
         legend('Location', 'best', 'FontSize', 14);
 
         nexttile; hold on; set(gca, 'FontSize', 18);
-        yline(0, 'k--', 'LineWidth', 1.8, 'DisplayName', sprintf('Ceiling (%s B)', cfg.ref_cond));
+        yline(0, 'k--', 'LineWidth', 1.8, 'DisplayName', sprintf('Ceiling (%s Test)', cfg.ref_cond));
         colors_B = {[0.466 0.674 0.188], [0.301 0.745 0.933], [0.494 0.184 0.556]};
         grpB_sub = intersect({'P2_2000', 'P3_missing'}, cfg.group_B, 'stable');
         for i = 1:length(grpB_sub)
@@ -1489,7 +1416,8 @@ for band_idx = 1:length(bands_to_process)
         xlabel('Spatial Direction Index', 'FontSize', 20); ylabel('log(r_i) \pm SEM', 'FontSize', 20);
         title(sprintf('Stimulus Omitted / Delayed (%s)', cohort_disp), 'FontSize', 20, 'FontWeight', 'bold');
         legend('Location', 'best', 'FontSize', 14);
-        sgtitle(sprintf('Subspace Redistribution: %s %s', band_name, cfg.ref_cond), 'FontSize', 24, 'FontWeight', 'bold');
+        sgtitle(sprintf('Subspace Redistribution (Middle-10 Basis): %s %s', band_name, cfg.ref_cond), ...
+            'FontSize', 24, 'FontWeight', 'bold');
 
         save_base_chk2 = fullfile(group_dir, sprintf('Checkpoint2_Redistribution_%s', g_name));
         try saveas(figChk2, [save_base_chk2, '.svg']); saveas(figChk2, [save_base_chk2, '.png']); catch, end
@@ -1516,21 +1444,17 @@ for band_idx = 1:length(bands_to_process)
 
         if fid_stat > 0
             fprintf(fid_stat, '=========================================================================================================\n');
-            fprintf(fid_stat, ' FIGURE 2 STATISTICAL REPORT: %s BAND (ACTIVE WINDOW: 0.0 to 1.0 s)\n', upper(band_name));
+            fprintf(fid_stat, ' FIGURE 3 STATISTICAL REPORT: %s BAND (ACTIVE WINDOW: 0.0 to 1.0 s)\n', upper(band_name));
             fprintf(fid_stat, '=========================================================================================================\n\n');
         end
 
         for k = 1:cfg.m
             stat_dir_names{k} = sprintf('Xi_%d', k);
-            Y_rm = squeeze(mean(subj_mean_traj(:, k, iWin_traj, curr_subjs), 3, 'omitnan'))';
+            Y_rm = reshape(mean(subj_mean_traj(:, k, iWin_traj, curr_subjs), 3, 'omitnan'), [n_conds, curr_n])';
             p_homo = vartestn(Y_rm, 'TestType', 'Bartlett', 'Display', 'off');
             stat_bartlett_p(k) = p_homo;
 
-            if p_homo > 0.05
-                stat_homo_pass{k} = 'Pass';
-            else
-                stat_homo_pass{k} = 'Violated';
-            end
+            if p_homo > 0.05, stat_homo_pass{k} = 'Pass'; else, stat_homo_pass{k} = 'Violated'; end
 
             t_rm = array2table(Y_rm, 'VariableNames', {'Cued', 'Unpred_500', 'Rand_500', 'Unpred_2000', 'Rand_Null'});
             WithinDesign = table((1:5)', 'VariableNames', {'Condition'});
@@ -1569,8 +1493,6 @@ for band_idx = 1:length(bands_to_process)
         catch
             warning('Could not write CSV to %s.', stat_csv_path);
         end
-
-
     end
 end
 
@@ -1786,11 +1708,10 @@ for b_p = 1:length(pow_bands)
         end
     end
 
-    % Geometric mean across 50 split-half reps; test log(G) vs. 0
-    logG_subj_p = squeeze(mean(log(G_sp_p(:, :, valid_retained_subjs) + eps), 2, 'omitnan')); % [5 x n_ret]
+    logG_subj_p = reshape(mean(log(G_sp_p(:, :, valid_retained_subjs) + eps), 2, 'omitnan'), [length(cfg.all_conds), n_ret_pow]);
     G_subj_p    = exp(logG_subj_p);
-    logr_subj_p = squeeze(mean(logr_sp_p(:, :, :, valid_retained_subjs), 3, 'omitnan'));      % [5 x m x n_ret]
-    logs_subj_p = squeeze(mean(logs_sp_p(:, :, :, valid_retained_subjs), 3, 'omitnan'));      % [5 x m_cons x n_ret]
+    logr_subj_p = reshape(mean(logr_sp_p(:, :, :, valid_retained_subjs), 3, 'omitnan'), [length(cfg.all_conds), cfg.m, n_ret_pow]);
+    logs_subj_p = reshape(mean(logs_sp_p(:, :, :, valid_retained_subjs), 3, 'omitnan'), [length(cfg.all_conds), length(cons_p), n_ret_pow]);
 
     pow_results.(b_name).G_subj     = G_subj_p;
     pow_results.(b_name).logG_subj  = logG_subj_p;
