@@ -14,7 +14,7 @@ else
     error('Unknown system: Cannot determine input and output paths.');
 end
 
-output_path = fullfile(base_output_path, 'ch-ch_cov');
+output_path = fullfile(base_output_path, 'ch-ch_cov','Run3_trial_effect_2ms');
 if ~exist(output_path, 'dir')
     mkdir(output_path);
     fprintf('Created new output directory: %s\n', output_path);
@@ -196,7 +196,7 @@ cfg.basis_split_mode = 'middle10';
 cfg.m               = 5;                 % Candidate rank (updated by MP/MAP below)
 cfg.seed            = 20260910;
 cfg.slide_win       = 0.100;             % 100 ms sliding trajectory window
-cfg.slide_step      = 0.050;             % 50 ms step size (50% overlap)
+cfg.slide_step      = 1/cfg.fs;             % 50 ms step size (50% overlap)
 cfg.basis_mode      = 'universal';       % Concatenated Universal Basis
 
 %% --- GLOBAL DESCRIPTIVE CONDITION NAMES & UNIFIED COLOR PALETTE ---
@@ -247,11 +247,9 @@ iBase  = time_s >= cfg.base(1) & time_s < cfg.base(2);
 T_win  = nnz(iWin);
 t_eval = time_s(iWin);
 
-win_pts     = max(1, round(cfg.slide_win  * cfg.fs)); % 100 ms window in samples
-step_pts    = max(1, round(cfg.slide_step * cfg.fs)); % 50 ms step in samples
-win_starts  = 1 : step_pts : (nPnts - win_pts + 1);
-num_windows = length(win_starts);
-t_centers   = time_s(win_starts + floor(win_pts / 2)); % Center timestamp of each 100 ms window
+win_pts     = max(1, round(cfg.slide_win * cfg.fs)); % 100 ms window in samples
+t_centers   = time_s;                                % Native sample-level resolution (~2 ms)
+num_windows = length(t_centers);
 
 iLatSlide   = (t_centers >= cfg.lat_win(1)) & (t_centers <= cfg.lat_win(2));
 t_lat_slide = t_centers(iLatSlide);
@@ -259,10 +257,8 @@ t_lat_slide = t_centers(iLatSlide);
 %% 3. Helper Functions (Unregularized Empirical Covariance & Stepped Trajectory)
 covCentered = @(X, b) (( (X - b) - mean(X - b, 2) ) * ( (X - b) - mean(X - b, 2) )') / size(X, 2);
 
-% Stepped 100 ms window (50 ms step) projected variance helper: [m x nPnts] -> [m x num_windows]
-compute_stepped_traj = @(Xi_mat, X_bc) cell2mat(arrayfun( ...
-    @(w_s) mean((Xi_mat' * X_bc(:, w_s:(w_s + win_pts - 1))).^2, 2, 'omitnan'), ...
-    win_starts, 'UniformOutput', false));
+% Stepped 100 ms window projected variance helper: [m x nPnts] -> [m x num_windows]
+compute_stepped_traj = @(Xi_mat, X_bc) movmean((Xi_mat' * X_bc).^2, win_pts, 2);
 
 %% =========================================================================
 %% SECTION 3B: FULL-EPOCH [-0.5, 2.4s] SCREENING (DRIFT + PEAK + PASER 6ms DERIVATIVE)

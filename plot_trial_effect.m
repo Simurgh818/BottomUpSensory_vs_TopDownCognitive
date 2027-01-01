@@ -154,6 +154,22 @@ if isfield(te_res, 'Raw')
 
     for r_i = 1:m_show
         k = dirs_show(r_i);
+
+        % --- Pre-compute shared y-axis ceiling across all 3 conditions for row k ---
+        row_upper = 0;
+        for c_i = 1:3
+            c_idx = find(strcmp(cfg.all_conds, conds_del{c_i}), 1);
+            tr_e  = squeeze(te_res.Raw.traj_early(c_idx, k, t_mask, :));
+            tr_l  = squeeze(te_res.Raw.traj_late(c_idx,  k, t_mask, :));
+
+            m_e  = mean(tr_e, 2, 'omitnan')'; se_e = std(tr_e, 0, 2, 'omitnan')' / sqrt(size(tr_e, 2));
+            m_l  = mean(tr_l, 2, 'omitnan')'; se_l = std(tr_l, 0, 2, 'omitnan')' / sqrt(size(tr_l, 2));
+
+            row_upper = max([row_upper, max(m_e + se_e, [], 'omitnan'), max(m_l + se_l, [], 'omitnan')]);
+        end
+        if ~isfinite(row_upper) || row_upper <= 0, row_upper = 10; end
+        row_ylim = [0, row_upper * 1.08]; % 8% top headroom
+
         for c_i = 1:3
             c_key = conds_del{c_i};
             c_idx = find(strcmp(cfg.all_conds, c_key), 1);
@@ -178,9 +194,15 @@ if isfield(te_res, 'Raw')
             plot(ax, t_zoom, m_l, '-',  'Color', col_c, 'LineWidth', 2.8, 'DisplayName', 'Last 10 (Late)');
 
             xlim(ax, [-0.1, 1.0]);
+            ylim(ax, row_ylim);
             xticks(ax, 0:0.2:1.0);
+
             if r_i == 1, title(ax, clean_name(c_key), 'FontSize', 18, 'FontWeight', 'bold'); end
-            if c_i == 1, ylabel(ax, sprintf('\\xi_%d Proj. Var', k), 'FontSize', 18, 'FontWeight', 'bold'); end
+            if c_i == 1
+                ylabel(ax, sprintf('\\xi_%d Proj. Var', k), 'FontSize', 18, 'FontWeight', 'bold');
+            else
+                yticklabels(ax, {}); % Optional: remove redundant tick labels on cols 2-3
+            end
             if r_i == m_show, xlabel(ax, 'Time (s)', 'FontSize', 18, 'FontWeight', 'bold'); end
             if r_i == 1 && c_i == 3, legend(ax, 'Location', 'northeast', 'Box', 'off', 'FontSize', 13); end
             grid(ax, 'on'); box(ax, 'off');

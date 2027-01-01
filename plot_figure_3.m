@@ -365,9 +365,38 @@ fig3C = figure('Units', 'pixels', 'Position', [30, 60, 2200, 900], ...
 tiledlayout(1, 4, 'TileSpacing', 'compact', 'Padding', 'normal');
 
 % Compare the two delivered uncertain conditions against Cued baseline (0 ms)
+% Compare the two delivered uncertain conditions against Cued baseline (0 ms)
 active_conds = {'P2_500', 'P3_500'};
 dx_offset    = [-0.18, +0.18]; % Horizontal offset for Unpred. 500 (left) and Rand. 500 (right)
 violin_hw    = 0.14;           % Half-width of each individual violin
+
+% --- Pre-compute dynamic y-limits across all bands & conserved directions ---
+all_lat_vals = [];
+for b = 1:length(plot_bands)
+    b_name = plot_bands{b};
+    if isfield(aggregate_lat, b_name) && isfield(aggregate_lat.(b_name).cohort(1), 'subj_dir_data')
+        lat_3d_tmp = aggregate_lat.(b_name).cohort(1).subj_dir_data;
+    else
+        lat_3d_tmp = permute(repmat(aggregate_lat.(b_name).cohort(1).subj_data, [1, 1, cfg.m]), [1, 3, 2]);
+    end
+    if isfield(conserved_dirs_by_band, b_name)
+        b_dirs_tmp = conserved_dirs_by_band.(b_name);
+    else
+        b_dirs_tmp = 1:raw_num_sig;
+    end
+    for k = b_dirs_tmp
+        for i = 1:2
+            c_idx_tmp = find(strcmp(cfg.all_conds, active_conds{i}));
+            vals_tmp  = squeeze(lat_3d_tmp(c_idx_tmp, k, :));
+            all_lat_vals = [all_lat_vals; vals_tmp(isfinite(vals_tmp))]; %#ok<AGROW>
+        end
+    end
+end
+if isempty(all_lat_vals), all_lat_vals = [-150, 150]; end
+y_lo_3c = min(-150, floor((min(all_lat_vals) - 25) / 50) * 50);
+y_hi_3c = max( 150, ceil((max(all_lat_vals)  + 25) / 50) * 50);
+y_span  = y_hi_3c - y_lo_3c;
+ylim_3c = [y_lo_3c - 0.04 * y_span, y_hi_3c + 0.16 * y_span]; % Top headroom for brackets/stars
 
 for b = 1:length(plot_bands)
     b_name = plot_bands{b};
@@ -381,7 +410,6 @@ for b = 1:length(plot_bands)
     end
 
     ax = nexttile; hold(ax, 'on');
-    % Axes ticks increased by +15 pt (18 -> 33 pt)
     set(ax, 'FontSize', 33, 'FontWeight', 'bold', 'LineWidth', 1.5, 'TickDir', 'out', 'Color', 'w');
 
     % Cued reference line (0 ms)
@@ -409,32 +437,32 @@ for b = 1:length(plot_bands)
             x_pos = k + dx_offset(i);
 
             pts_12 = squeeze(lat_3d(c_idx, k, :));
-            pts_12 = pts_12(~isnan(pts_12));
+            pts_12 = pts_12(isfinite(pts_12));
             if isempty(pts_12), continue; end
 
-            % 1. Shorten/cap the violin envelope so it stays below the bracket zone
+            y_top_v = max(pts_12);
+
+            % 1. Unclipped smooth symmetric violin envelope (natural tails)
             if length(pts_12) > 2 && std(pts_12) > 0
-                y_min_v = max(-145, min(pts_12) - 10);
-                y_max_v = min( 130, max(pts_12) + 10); % Capped at 130 ms for bracket headroom
-                if y_max_v > y_min_v
-                    y_grid = linspace(y_min_v, y_max_v, 100);
-                    [f_dens, y_eval_v] = ksdensity(pts_12, y_grid);
-                    if max(f_dens) > 0
-                        f_norm = (f_dens / max(f_dens)) * violin_hw;
-                        h_patch = fill(ax, [x_pos - f_norm, fliplr(x_pos + f_norm)], ...
-                            [y_eval_v, fliplr(y_eval_v)], col_c, ...
-                            'FaceAlpha', 0.28, 'EdgeColor', col_c, 'LineWidth', 1.4, ...
-                            'DisplayName', clean_name(c_key));
-                        if k == 1, h_cond_lgd(i) = h_patch; else, h_patch.HandleVisibility = 'off'; end
+                [f_dens, y_eval_v] = ksdensity(pts_12);
+                if max(f_dens) > 0
+                    f_norm = (f_dens / max(f_dens)) * violin_hw;
+                    h_patch = fill(ax, [x_pos - f_norm, fliplr(x_pos + f_norm)], ...
+                        [y_eval_v, fliplr(y_eval_v)], col_c, ...
+                        'FaceAlpha', 0.28, 'EdgeColor', col_c, 'LineWidth', 1.4, ...
+                        'DisplayName', clean_name(c_key));
+                    vis_env = y_eval_v(f_norm > 0.05 * violin_hw);
+                    if ~isempty(vis_env)
+                        y_top_v = max(y_top_v, max(vis_env));
                     end
+                    if k == 1, h_cond_lgd(i) = h_patch; else, h_patch.HandleVisibility = 'off'; end
                 end
             end
 
-            % 2. Overlay 12 Subject Points (kept within [-145, 130] visual band)
+            % 2. Overlay unclipped subject points
             rng(100 * b + 10 * k + i);
-            pts_vis = min(max(pts_12, -145), 130);
-            x_jit   = x_pos + (rand(size(pts_vis)) - 0.5) * (violin_hw * 0.85);
-            h_sc    = scatter(ax, x_jit, pts_vis, 38, col_c, 'filled', ...
+            x_jit = x_pos + (rand(size(pts_12)) - 0.5) * (violin_hw * 0.85);
+            h_sc  = scatter(ax, x_jit, pts_12, 38, col_c, 'filled', ...
                 'MarkerFaceAlpha', 0.78, 'MarkerEdgeColor', 'k', 'LineWidth', 0.5, ...
                 'DisplayName', clean_name(c_key));
             if k == 1 && ~isgraphics(h_cond_lgd(i))
@@ -443,7 +471,7 @@ for b = 1:length(plot_bands)
                 h_sc.HandleVisibility = 'off';
             end
 
-            % 3. Mean & SEM Bars (computed from full unclipped pts_12)
+            % 3. Mean & SEM Bars
             m_val  = mean(pts_12, 'omitnan');
             se_val = std(pts_12, 0, 'omitnan') / sqrt(length(pts_12));
             plot(ax, [x_pos - violin_hw*0.75, x_pos + violin_hw*0.75], [m_val, m_val], ...
@@ -451,27 +479,26 @@ for b = 1:length(plot_bands)
             errorbar(ax, x_pos, m_val, se_val, 'k', 'LineStyle', 'none', ...
                 'LineWidth', 1.8, 'CapSize', 4, 'HandleVisibility', 'off');
 
-            % 4. Two-tailed Wilcoxon Signed-Rank Test vs. 0 ms (bracket placed in 145–185 ms headroom)
+            % 4. Two-tailed Wilcoxon Signed-Rank Test vs. 0 ms (dynamic bracket placement)
             p_val = signrank(pts_12, 0, 'tail', 'both');
             if p_val < 0.05
                 star = '*'; if p_val < 0.01, star = '**'; end; if p_val < 0.001, star = '***'; end
-                by_base  = 148 + (i - 1) * 18; % Unpred. 500 at 148 ms, Rand. 500 at 166 ms
-                by_tick  = by_base - 8;
+                by_base  = min(y_top_v + 0.04 * y_span, ylim_3c(2) - 0.09 * y_span);
+                by_tick  = by_base - 0.02 * y_span;
                 bx_left  = x_pos - violin_hw * 0.95;
                 bx_right = x_pos + violin_hw * 0.95;
 
                 plot(ax, [bx_left, bx_left, bx_right, bx_right], ...
                     [by_tick, by_base, by_base, by_tick], ...
                     'k-', 'LineWidth', 2.5, 'HandleVisibility', 'off');
-                text(ax, x_pos, by_base + 1, star, 'FontSize', 36, 'FontWeight', 'bold', ...
+                text(ax, x_pos, by_base + 0.005 * y_span, star, 'FontSize', 36, 'FontWeight', 'bold', ...
                     'HorizontalAlignment', 'center', 'VerticalAlignment', 'bottom', 'Color', 'k');
             end
         end
     end
 
     xlim(ax, [0.4, raw_num_sig + 0.6]);
-    ylim(ax, [-155, 195]);      % Dedicated top headroom for brackets & stars
-    yticks(ax, -150:50:150);    % Keep clean symmetric tick labels at ±150 ms
+    ylim(ax, ylim_3c);
     xticks(ax, 1:raw_num_sig);
     xticklabels(ax, arrayfun(@(d) sprintf('\\xi_%d', d), 1:raw_num_sig, 'UniformOutput', false));
     xtickangle(ax, 0);
@@ -490,7 +517,6 @@ for b = 1:length(plot_bands)
         lgd = legend(ax, [h_cond_lgd(1), h_cond_lgd(2), h_base], ...
             {'Unpred. 500', 'Rand. 500', 'Cued (0 ms)'}, ...
             'Box', 'on', 'FontSize', 28);
-        % Dock to tiledlayout east so Panel 4 stays the same width as Panels 1-3
         lgd.Layout.Tile = 'east';
     end
 end
